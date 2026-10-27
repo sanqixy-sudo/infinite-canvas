@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { App, Dropdown, Modal, Segmented, Tooltip } from "antd";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { App, Menu, Modal, Popover, Segmented, Tooltip, type GetRef } from "antd";
 import { Download, Ellipsis, FolderPlus, Image as ImageIcon, Info, MessageSquare, Minus, Music2, Plus, RefreshCw, Scissors, Settings2, Trash2, Upload, Video } from "lucide-react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -9,6 +9,7 @@ import { formatBytes, getDataUrlByteSize } from "@/lib/image-utils";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useCanvasAssetSaveState } from "../hooks/use-canvas-asset-save-state";
+import { observeCanvasAnchor } from "../hooks/use-canvas-popover-position";
 import { CanvasNodeType, type CanvasNodeData, type ViewportTransform } from "../types";
 import { isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
 import { ImageToolSettingsModal, type ImageToolbarSettingsTool } from "./canvas-image-toolbar-settings-modal";
@@ -90,6 +91,7 @@ export function CanvasNodeHoverToolbar({
     const [draftShowImageToolLabels, setDraftShowImageToolLabels] = useState(true);
     const [imageToolSettingsOpen, setImageToolSettingsOpen] = useState(false);
     const [moreOpen, setMoreOpen] = useState(false);
+    const morePopup = useRef<GetRef<typeof Popover>>(null);
     const { message } = App.useApp();
     const copyText = useCopyText();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
@@ -125,6 +127,11 @@ export function CanvasNodeHoverToolbar({
         setImageToolSettingsOpen(false);
         setMoreOpen(false);
     }, [node?.id]);
+
+    useEffect(() => {
+        const trigger = morePopup.current?.nativeElement;
+        if (moreOpen && trigger) return observeCanvasAnchor(trigger, () => morePopup.current?.forceAlign());
+    }, [moreOpen, node?.id]);
 
     if (!node) return null;
 
@@ -238,7 +245,13 @@ export function CanvasNodeHoverToolbar({
                 {toolbarTools.map((tool) => (
                     <ToolbarAction key={tool.id} {...tool} showLabel={showImageToolLabels} />
                 ))}
-                {hasImage || hasVideo || hasAudio || isText ? <Dropdown open={moreOpen} onOpenChange={(open) => { setMoreOpen(open); if (open) onKeep(node.id); }} trigger={["click"]} menu={{ items: [{ key: "save", label: storage.saved ? "已存入账号素材库" : "存入账号素材库", disabled: assetSaving || storage.saved, onClick: () => onSaveAsset(node) }, ...(hasImage ? [{ key: "tools", label: "配置快捷工具", onClick: openImageToolSettings }] : [])] }}><button type="button" aria-label="素材更多操作" className="flex h-12 items-center gap-1.5 px-2 text-xs"><Ellipsis className="size-4" /><span>更多</span></button></Dropdown> : null}
+                {hasImage || hasVideo || hasAudio || isText ? <Popover
+                    ref={morePopup} open={moreOpen} trigger="click" arrow={false} placement="bottomRight"
+                    getPopupContainer={() => document.body} align={{ overflow: { adjustX: true, adjustY: true, shiftX: true, shiftY: true } }}
+                    onOpenChange={(open) => { setMoreOpen(open); if (open) onKeep(node.id); }}
+                    styles={{ container: { padding: 4, maxHeight: "calc(100dvh - 24px)", maxWidth: "calc(100vw - 24px)", overflow: "auto", background: theme.toolbar.panel } }}
+                    content={<Menu selectable={false} style={{ border: 0, background: "transparent", minWidth: 160 }} onClick={() => setMoreOpen(false)} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setMoreOpen(false); morePopup.current?.nativeElement.focus(); } }} items={[{ key: "save", label: storage.saved ? "已存入账号素材库" : "存入账号素材库", disabled: assetSaving || storage.saved, onClick: () => onSaveAsset(node) }, ...(hasImage ? [{ key: "tools", label: "配置快捷工具", onClick: openImageToolSettings }] : [])]} />}
+                ><button type="button" aria-label="素材更多操作" aria-haspopup="menu" aria-expanded={moreOpen} onKeyDown={(event) => { if (event.key === "Escape") setMoreOpen(false); }} className="flex h-12 items-center gap-1.5 px-2 text-xs"><Ellipsis className="size-4" /><span>更多</span></button></Popover> : null}
             </div>
             {hasImage ? (
                 <ImageToolSettingsModal

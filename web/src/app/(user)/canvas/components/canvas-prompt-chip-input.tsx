@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Image } from "antd";
 import { FileText, Image as ImageIcon, Music2, Video, Wrench } from "lucide-react";
@@ -9,6 +9,7 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 import type { CanvasAgentSkillSelection } from "../types";
 import type { CanvasResourceReference } from "../utils/canvas-resource-references";
+import { useCanvasPopoverPosition } from "../hooks/use-canvas-popover-position";
 
 type CanvasPromptChipInputProps = {
     value: string;
@@ -282,6 +283,7 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
 
             {mention && candidates.length ? (
                 <MentionMenu
+                    editorRef={editorRef}
                     rect={mention.rect}
                     references={candidates}
                     activeIndex={Math.min(activeIndex, candidates.length - 1)}
@@ -306,12 +308,14 @@ export function CanvasPromptChipInput({ value, references, onChange, onReference
 }
 
 function MentionMenu({
+    editorRef,
     rect,
     references,
     activeIndex,
     theme,
     onSelect,
 }: {
+    editorRef: RefObject<HTMLDivElement | null>;
     rect: DOMRect | null;
     references: CanvasResourceReference[];
     activeIndex: number;
@@ -320,6 +324,9 @@ function MentionMenu({
 }) {
     const selectedRef = useRef(false);
     const activeItemRef = useRef<HTMLButtonElement | null>(null);
+    const menuRef = useRef<HTMLDivElement>(null);
+    const getAnchor = useCallback(() => getCaretRect() || rect, [rect]);
+    const positionStyle = useCanvasPopoverPosition(true, editorRef, menuRef, 256, "bottomLeft", 224, getAnchor);
 
     useEffect(() => {
         activeItemRef.current?.scrollIntoView({ block: "nearest" });
@@ -333,22 +340,13 @@ function MentionMenu({
     const stopCanvasInteraction = (event: PointerEvent | MouseEvent) => {
         event.stopPropagation();
     };
-    const menuWidth = 256;
-    const maxMenuHeight = 224;
-    const menuHeight = Math.min(maxMenuHeight, references.length * 48 + 8);
-    const gap = 6;
-    const anchor = rect || new DOMRect(16, 16, 0, 0);
-    const left = clamp(anchor.left, 8, window.innerWidth - menuWidth - 8);
-    const showAbove = anchor.bottom + gap + menuHeight > window.innerHeight && anchor.top - gap - menuHeight >= 8;
-    const top = clamp(showAbove ? anchor.top - gap - menuHeight : anchor.bottom + gap, 8, window.innerHeight - menuHeight - 8);
-
     return createPortal(
         <div
+            ref={menuRef}
             data-canvas-resource-mention-menu="true"
             className="fixed z-[1100] max-h-56 w-64 overflow-y-auto rounded-xl border p-1 shadow-2xl backdrop-blur-md"
             style={{
-                left,
-                top,
+                ...positionStyle,
                 background: theme.toolbar.panel,
                 borderColor: theme.toolbar.border,
                 color: theme.node.text,
@@ -680,7 +678,3 @@ function escapeRegExp(value: string) {
     return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function clamp(value: number, min: number, max: number) {
-    if (max < min) return min;
-    return Math.min(Math.max(value, min), max);
-}

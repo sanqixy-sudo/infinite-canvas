@@ -18,6 +18,7 @@ import {
     type LensProfile,
 } from "../utils/canvas-camera";
 import type { CameraControlOptions } from "../types";
+import { useCanvasPopoverPosition } from "../hooks/use-canvas-popover-position";
 
 type CanvasCameraControlProps = {
     value?: CameraControlOptions;
@@ -41,7 +42,7 @@ export function CanvasCameraControl({ value, onChange, buttonClassName }: Canvas
     const buttonRef = useRef<HTMLSpanElement>(null);
     const panelRef = useRef<HTMLDivElement>(null);
     const [open, setOpen] = useState(false);
-    const [buttonRect, setButtonRect] = useState<DOMRect | null>(null);
+    const positionStyle = useCanvasPopoverPosition(open, buttonRef, panelRef, 900, "top");
     const cameraControl = value || DEFAULT_CAMERA_CONTROL;
     const camera = CAMERA_PROFILES.find((item) => item.id === cameraControl.camera) || CAMERA_PROFILES[0];
     const lens = LENS_PROFILES.find((item) => item.id === cameraControl.lens) || LENS_PROFILES[0];
@@ -52,64 +53,29 @@ export function CanvasCameraControl({ value, onChange, buttonClassName }: Canvas
     useEffect(() => {
         if (!open) return;
 
-        const trigger = buttonRef.current;
-        const node = trigger?.closest<HTMLElement>("[data-node-id]");
-        const canvasLayer = node?.parentElement;
-        if (!trigger || !node || !canvasLayer) return;
-
-        const syncPosition = () => {
-            const next = trigger.getBoundingClientRect();
-            setButtonRect((current) =>
-                current &&
-                current.left === next.left &&
-                current.top === next.top &&
-                current.width === next.width &&
-                current.height === next.height
-                    ? current
-                    : next,
-            );
-        };
-
         const closeOnOutsidePointer = (event: PointerEvent) => {
             const target = event.target;
             if (!(target instanceof Node) || buttonRef.current?.contains(target) || panelRef.current?.contains(target)) return;
             setOpen(false);
         };
 
-        const observer = new MutationObserver(syncPosition);
-        observer.observe(node, { attributes: true, attributeFilter: ["style"] });
-        observer.observe(canvasLayer, { attributes: true, attributeFilter: ["style"] });
-
-        syncPosition();
-        window.addEventListener("resize", syncPosition);
-        window.addEventListener("scroll", syncPosition, true);
         window.addEventListener("pointerdown", closeOnOutsidePointer, true);
 
         return () => {
-            observer.disconnect();
-            window.removeEventListener("resize", syncPosition);
-            window.removeEventListener("scroll", syncPosition, true);
             window.removeEventListener("pointerdown", closeOnOutsidePointer, true);
         };
     }, [open]);
 
-    const panelStyle = buttonRect
-        ? {
-            position: "fixed",
-            zIndex: 1200,
-            width: 900,
-            left: buttonRect.left + buttonRect.width / 2,
-            bottom: window.innerHeight - buttonRect.top + 8,
-            transform: "translateX(-50%) scale(0.75)",
-            transformOrigin: "center bottom",
-            overflowY: "auto",
-            background: theme.toolbar.panel,
-            border: "1px solid " + theme.toolbar.border,
-            borderRadius: 18,
-            boxShadow: "0 18px 54px rgba(28, 25, 23, 0.16)",
-            color: theme.node.text,
-        } as const
-        : undefined;
+    const panelStyle = {
+        ...positionStyle,
+        zIndex: 1200,
+        overflowY: "auto",
+        background: theme.toolbar.panel,
+        border: "1px solid " + theme.toolbar.border,
+        borderRadius: 18,
+        boxShadow: "0 18px 54px rgba(28, 25, 23, 0.16)",
+        color: theme.node.text,
+    } as const;
 
     return (
         <>
@@ -129,7 +95,7 @@ export function CanvasCameraControl({ value, onChange, buttonClassName }: Canvas
                 </Button>
             </span>
 
-            {open && buttonRect && panelStyle
+            {open
                 ? createPortal(
                       <div
                           ref={panelRef}
@@ -250,7 +216,7 @@ function SettingColumn({ theme, separator, label, tooltipTitle, tooltipDesc, too
     return (
         <div className="flex flex-col items-center px-5" style={{ borderLeft: separator ? "1px solid " + theme.node.stroke : undefined }}>
             <Button type="text" disabled={!onPrevious} className="group !h-8 !w-full !p-0 hover:!bg-transparent" style={{ color: theme.node.faint }} icon={<ChevronUp className="h-5 w-8 rounded-md p-0.5 transition-colors group-hover:bg-foreground/5 group-hover:text-foreground/80" />} aria-label={"上一项" + label} onClick={onPrevious} />
-            <Tooltip title={tooltip} mouseEnterDelay={0.7} color={theme.node.panel} zIndex={1300}>
+            <Tooltip title={tooltip} mouseEnterDelay={0.7} color={theme.node.panel} zIndex={1300} getPopupContainer={(trigger) => trigger.parentElement || document.body}>
                 <div className="relative flex h-[180px] w-full max-w-[180px] cursor-help flex-col items-center justify-between rounded-2xl border px-4 py-3 transition-colors" style={{ background: theme.node.fill, borderColor: theme.node.stroke }}>
                     <span className="text-sm font-medium" style={{ color: theme.node.muted }}>{label}</span>
                     <div className="flex flex-1 items-center justify-center">{visual}</div>
