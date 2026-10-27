@@ -38,6 +38,7 @@ import { useThemeStore } from "@/stores/use-theme-store";
 import { cropDataUrl, splitDataUrl, upscaleDataUrl } from "../utils/canvas-image-data";
 import { fitNodeSize, nodeSizeFromRatio } from "../utils/canvas-node-size";
 import { cloneCanvasSelection, collectCanvasSelection, clearCanvasExecutionMetadata } from "../utils/canvas-node-duplicate";
+import { CANVAS_CLIPBOARD_TYPE, readCanvasClipboard } from "../utils/canvas-clipboard";
 import { layoutCanvasNodes } from "../utils/canvas-layout";
 import { CanvasLayoutPreview } from "../components/canvas-layout-preview";
 import { captureVideoFrame, type VideoFramePosition } from "../utils/canvas-video-frame";
@@ -114,6 +115,7 @@ import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
 const CanvasPanoramaViewer = dynamic(() => import("../components/canvas-panorama-viewer"), { ssr: false, loading: () => null });
 
 type CanvasClipboard = {
+    marker: string;
     nodes: CanvasNodeData[];
     connections: CanvasConnection[];
 };
@@ -599,6 +601,40 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         [cleanupAssetImages],
     );
 
+    const commitPendingHistory = useCallback(() => {
+        if (!projectLoaded || applyingHistoryRef.current || historyPausedRef.current) return;
+        if (historyCommitTimerRef.current) {
+            clearTimeout(historyCommitTimerRef.current);
+            historyCommitTimerRef.current = null;
+        }
+        const current = createHistoryEntry();
+        const last = lastHistoryRef.current;
+        if (!last || (last.nodes === current.nodes && last.connections === current.connections && last.backgroundMode === current.backgroundMode && last.showImageInfo === current.showImageInfo)) return;
+        const historyDropped = historyRef.current.past.length >= 10 || historyRef.current.future.length > 0;
+        if (historyDropped) {
+            const dropped = [...historyRef.current.past.slice(0, -9), ...historyRef.current.future];
+            collectImageStorageKeys([dropped, Array.from(nodeTaskRunsRef.current.values())], new Set(), undefined, historyCleanupKeysRef.current).forEach((key) => historyCleanupKeysRef.current.set(key, key));
+            const retainedNodes = [...current.nodes, ...last.nodes, ...historyRef.current.past.slice(-9).flatMap((entry) => entry.nodes)];
+            const retainedRuns = new Set(retainedNodes.map((node) => `${node.id}:${node.metadata?.clientTaskId || ""}`));
+            nodeTaskRunsRef.current.forEach((run, key) => {
+                if (key.includes(":") && !retainedRuns.has(key)) { delete run.task; nodeTaskRunsRef.current.delete(key); }
+            });
+        }
+        historyRef.current.past = [...historyRef.current.past.slice(-9), last];
+        historyRef.current.future = [];
+        setHistoryState({ canUndo: true, canRedo: false });
+        lastHistoryRef.current = current;
+        if (historyDropped) {
+            if (historyCleanupTimerRef.current) clearTimeout(historyCleanupTimerRef.current);
+            historyCleanupTimerRef.current = setTimeout(() => {
+                historyCleanupTimerRef.current = null;
+                const storageKeys = historyCleanupKeysRef.current;
+                historyCleanupKeysRef.current = new Map<string, string>();
+                cleanupCanvasFiles(undefined, storageKeys);
+            }, 2000);
+        }
+    }, [cleanupCanvasFiles, createHistoryEntry, projectLoaded]);
+
     const getBatchGroupNodes = useCallback((activeNode: CanvasNodeData | null) => {
         if (!activeNode) return [];
         const rootId = activeNode.metadata?.batchRootId || (activeNode.metadata?.isBatchRoot ? activeNode.id : null);
@@ -645,6 +681,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     useEffect(() => {
         if (!hydrated) return;
         setProjectLoaded(false);
+        clipboardRef.current = null;
         setCanvasMeasured(false);
         setInitialAgentRequest(null);
         setReferencePickerNodeId(null);
@@ -721,35 +758,8 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         if (previous?.nodes === next.nodes && previous.connections === next.connections && previous.backgroundMode === next.backgroundMode && previous.showImageInfo === next.showImageInfo) return;
 
         if (historyCommitTimerRef.current) clearTimeout(historyCommitTimerRef.current);
-        historyCommitTimerRef.current = setTimeout(() => {
-            const current = createHistoryEntry();
-            const last = lastHistoryRef.current;
-            if (!last) return;
-            const historyDropped = historyRef.current.past.length >= 10 || historyRef.current.future.length > 0;
-            if (historyDropped) {
-                const dropped = [...historyRef.current.past.slice(0, -9), ...historyRef.current.future];
-                collectImageStorageKeys([dropped, Array.from(nodeTaskRunsRef.current.values())], new Set(), undefined, historyCleanupKeysRef.current).forEach((key) => historyCleanupKeysRef.current.set(key, key));
-                const retainedNodes = [...current.nodes, ...last.nodes, ...historyRef.current.past.slice(-9).flatMap((entry) => entry.nodes)];
-                const retainedRuns = new Set(retainedNodes.map((node) => `${node.id}:${node.metadata?.clientTaskId || ""}`));
-                nodeTaskRunsRef.current.forEach((run, key) => {
-                    if (key.includes(":") && !retainedRuns.has(key)) { delete run.task; nodeTaskRunsRef.current.delete(key); }
-                });
-            }
-            historyRef.current.past = [...historyRef.current.past.slice(-9), last];
-            historyRef.current.future = [];
-            setHistoryState({ canUndo: true, canRedo: false });
-            lastHistoryRef.current = current;
-            historyCommitTimerRef.current = null;
-            if (historyDropped) {
-                if (historyCleanupTimerRef.current) clearTimeout(historyCleanupTimerRef.current);
-                historyCleanupTimerRef.current = setTimeout(() => {
-                    historyCleanupTimerRef.current = null;
-                    const storageKeys = historyCleanupKeysRef.current;
-                    historyCleanupKeysRef.current = new Map<string, string>();
-                    cleanupCanvasFiles(undefined, storageKeys);
-                }, 2000);
-            }
-        }, 180);
+        setHistoryState({ canUndo: true, canRedo: false });
+        historyCommitTimerRef.current = setTimeout(commitPendingHistory, 180);
 
         return () => {
             if (historyCommitTimerRef.current) {
@@ -757,7 +767,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 historyCommitTimerRef.current = null;
             }
         };
-    }, [backgroundMode, cleanupCanvasFiles, connections, createHistoryEntry, nodes, projectLoaded, showImageInfo]);
+    }, [backgroundMode, commitPendingHistory, connections, createHistoryEntry, nodes, projectLoaded, showImageInfo]);
 
     useEffect(() => {
         if (!projectLoaded || historyPausedRef.current) return;
@@ -1461,14 +1471,19 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         return group.id;
     }, []);
 
-    const copySelectedNodes = useCallback(() => {
+    const copySelectedNodes = useCallback((data: DataTransfer) => {
         const selection = collectCanvasSelection(nodesRef.current, connectionsRef.current, selectedNodeIdsRef.current);
-        if (selection.nodes.length) clipboardRef.current = selection;
+        if (!selection.nodes.length) return false;
+        const marker = nanoid();
+        data.setData(CANVAS_CLIPBOARD_TYPE, marker);
+        data.setData("text/plain", selection.nodes.map((node) => node.title).join("\n"));
+        clipboardRef.current = { ...selection, marker };
+        return true;
     }, []);
 
-    const pasteCopiedNodes = useCallback(() => {
+    const pasteCopiedNodes = useCallback((marker: string) => {
         const clipboard = clipboardRef.current;
-        if (!clipboard?.nodes.length) return false;
+        if (!clipboard?.nodes.length || clipboard.marker !== marker) return false;
         const center = getCanvasCenter();
         const bounds = getNodeBounds(clipboard.nodes);
         const result = cloneCanvasSelection(clipboard.nodes, clipboard.connections, clipboard.nodes.map((node) => node.id), {
@@ -1582,28 +1597,32 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         setSelectedConnectionId(null);
         setContextMenu(null);
         setReferencePickerNodeId(null);
+        lastHistoryRef.current = restoredEntry;
         setTimeout(() => {
-            lastHistoryRef.current = restoredEntry;
             applyingHistoryRef.current = false;
             setHistoryState({ canUndo: historyRef.current.past.length > 0, canRedo: historyRef.current.future.length > 0 });
         });
     }, [effectiveConfig]);
 
     const undoCanvas = useCallback(() => {
+        if (!projectLoaded || applyingHistoryRef.current || historyPausedRef.current) return;
+        commitPendingHistory();
         const previous = historyRef.current.past.pop();
         const current = lastHistoryRef.current;
         if (!previous || !current) return;
         historyRef.current.future.push(current);
         applyHistory(previous);
-    }, [applyHistory]);
+    }, [applyHistory, commitPendingHistory, projectLoaded]);
 
     const redoCanvas = useCallback(() => {
+        if (!projectLoaded || applyingHistoryRef.current || historyPausedRef.current) return;
+        commitPendingHistory();
         const next = historyRef.current.future.pop();
         const current = lastHistoryRef.current;
         if (!next || !current) return;
         historyRef.current.past.push(current);
         applyHistory(next);
-    }, [applyHistory]);
+    }, [applyHistory, commitPendingHistory, projectLoaded]);
 
     const createAndOpenProject = useCallback(() => {
         const workspaceId = currentProject?.workspaceId || currentProject?.id;
@@ -2086,31 +2105,37 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         [getCanvasCenter],
     );
 
-    const pasteSystemClipboard = useCallback(async () => {
-        if (!navigator.clipboard) return;
-
-        const items = await navigator.clipboard.read();
-        const imageItem = items.find((item) => item.types.some((type) => type.startsWith("image/")));
-        if (imageItem) {
-            const imageType = imageItem.types.find((type) => type.startsWith("image/"));
-            if (!imageType) return;
-            const blob = await imageItem.getType(imageType);
-            const file = new File([blob], "clipboard-image.png", { type: imageType });
-            void createImageFileNode(file, getCanvasCenter());
-            message.success("已从剪切板添加图片");
-            return;
-        }
-
-        const text = await navigator.clipboard.readText();
-        if (createTextNodeFromClipboard(text)) message.success("已从剪切板添加文本");
-    }, [createImageFileNode, createTextNodeFromClipboard, getCanvasCenter, message]);
-
     useEffect(() => {
-        const handleKeyDown = (event: KeyboardEvent) => {
+        const isCanvasEvent = (event: Event) => {
             const target = event.target instanceof Element ? event.target : null;
             const targetNodeId = target?.closest<HTMLElement>("[data-node-id]")?.dataset.nodeId;
             const isSelectedVideo = event.target instanceof HTMLVideoElement && Boolean(targetNodeId && selectedNodeIdsRef.current.has(targetNodeId));
-            if (layoutPreview || target?.closest(".ant-modal") || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement || target?.closest("[contenteditable='true']") || (target?.closest("[data-canvas-no-zoom]") && !isSelectedVideo)) return;
+            return projectLoaded && !event.defaultPrevented && !layoutPreview && !target?.closest(".ant-modal") && !(event.target instanceof HTMLInputElement) && !(event.target instanceof HTMLTextAreaElement) && !(event.target instanceof HTMLSelectElement) && !target?.closest("[contenteditable]:not([contenteditable='false'])") && !(target?.closest("[data-canvas-no-zoom]") && !isSelectedVideo);
+        };
+
+        const handleCopy = (event: ClipboardEvent) => {
+            if (!isCanvasEvent(event) || !event.clipboardData) return;
+            const selection = window.getSelection();
+            if (selection && !selection.isCollapsed && selection.toString()) return;
+            if (copySelectedNodes(event.clipboardData)) event.preventDefault();
+        };
+
+        const handlePaste = (event: ClipboardEvent) => {
+            if (!isCanvasEvent(event) || !event.clipboardData) return;
+            const content = readCanvasClipboard(event.clipboardData, clipboardRef.current?.marker);
+            if (content.kind === "empty") return;
+            event.preventDefault();
+            if (content.kind === "nodes") pasteCopiedNodes(content.marker);
+            else if (content.kind === "expired") message.info("节点剪贴板已失效，请在当前画布重新复制");
+            else if (content.kind === "image") {
+                void createImageFileNode(content.file, getCanvasCenter()).then((id) => {
+                    if (id) message.success("已从剪切板添加图片");
+                });
+            } else if (createTextNodeFromClipboard(content.text)) message.success("已从剪切板添加文本");
+        };
+
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (!isCanvasEvent(event)) return;
 
             const key = event.key.toLowerCase();
             const isModifierShortcut = event.metaKey || event.ctrlKey;
@@ -2143,21 +2168,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 return;
             }
 
-            if (isModifierShortcut && !event.altKey && key === "c") {
-                const selection = window.getSelection();
-                if (selection && !selection.isCollapsed && selection.toString()) return;
-
-                event.preventDefault();
-                copySelectedNodes();
-                return;
-            }
-
-            if (isModifierShortcut && !event.altKey && key === "v") {
-                event.preventDefault();
-                if (!pasteCopiedNodes()) void pasteSystemClipboard();
-                return;
-            }
-
             if (event.key === "Delete" || event.key === "Backspace") {
                 if (selectedNodeIdsRef.current.size) {
                     deleteNodes(new Set(selectedNodeIdsRef.current));
@@ -2183,9 +2193,15 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             }
         };
 
+        window.addEventListener("copy", handleCopy);
+        window.addEventListener("paste", handlePaste);
         window.addEventListener("keydown", handleKeyDown);
-        return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [copySelectedNodes, createGroupFromSelection, deleteConnection, deleteNodes, layoutPreview, pasteCopiedNodes, pasteSystemClipboard, redoCanvas, selectedConnectionId, setConnecting, undoCanvas]);
+        return () => {
+            window.removeEventListener("copy", handleCopy);
+            window.removeEventListener("paste", handlePaste);
+            window.removeEventListener("keydown", handleKeyDown);
+        };
+    }, [copySelectedNodes, createGroupFromSelection, createImageFileNode, createTextNodeFromClipboard, deleteConnection, deleteNodes, getCanvasCenter, layoutPreview, message, pasteCopiedNodes, projectLoaded, redoCanvas, selectedConnectionId, setConnecting, undoCanvas]);
 
     const handleConnectStart = useCallback(
         (event: ReactMouseEvent, nodeId: string, handleType: "source" | "target") => {

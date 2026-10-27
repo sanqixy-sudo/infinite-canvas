@@ -1,9 +1,12 @@
 import { nanoid } from "nanoid";
 import { dequal } from "dequal";
+import type { AiConfig } from "@/stores/use-config-store";
+import { gatewayCountError, gatewayModel, gatewayParameters, withFixedGatewayVideoSize, type GatewayInput } from "@/lib/model-gateway";
 import type { CanvasProject } from "../stores/use-canvas-store";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { productionAssetLabels, type ProductionDocument, type ProductionShot } from "../lib/production-types";
 import { cloneCanvasSelection } from "./canvas-node-duplicate";
+import { resolveProjectDefaultModel } from "./workspace-settings";
 
 export function productionShotText(document: ProductionDocument, shot: ProductionShot) {
     const scene = document.scenes.find((item) => item.id === shot.sceneId);
@@ -15,15 +18,15 @@ export function productionShotText(document: ProductionDocument, shot: Productio
     ].filter(Boolean).join("\n\n");
 }
 
-export function buildProductionShotCanvas(document: ProductionDocument, shot: ProductionShot, canvas: CanvasProject, allCanvases: CanvasProject[]) {
+export function buildProductionShotCanvas(document: ProductionDocument, shot: ProductionShot, canvas: CanvasProject, allCanvases: CanvasProject[], config: AiConfig) {
     const x = canvas.nodes.length ? Math.max(...canvas.nodes.map((node) => node.position.x + node.width)) + 120 : 80;
     const y = canvas.nodes.length ? Math.min(...canvas.nodes.map((node) => node.position.y)) : 80;
     const textNodeId = nanoid(), imageNodeId = nanoid(), videoNodeId = nanoid();
     const content = productionShotText(document, shot);
     const nodes: CanvasNodeData[] = [
-        { id: textNodeId, type: CanvasNodeType.Text, title: `${shot.title} · 镜头说明`, position: { x, y }, width: 320, height: 280, metadata: { content, status: "idle" } },
-        { id: imageNodeId, type: CanvasNodeType.Image, title: `${shot.title} · 分镜图`, position: { x: x + 440, y }, width: 270, height: 480, metadata: { prompt: "根据已连接的镜头说明与参考素材，生成这个镜头的分镜画面。", status: "idle" } },
-        { id: videoNodeId, type: CanvasNodeType.Video, title: `${shot.title} · 视频`, position: { x: x + 830, y }, width: 270, height: 480, metadata: { prompt: "根据已连接的镜头说明、分镜图与参考素材，生成这个镜头的视频。", status: "idle", seconds: String(shot.seconds) } },
+        { id: textNodeId, type: CanvasNodeType.Text, title: `${shot.title} · 镜头说明`, position: { x, y }, width: 320, height: 280, metadata: { content, status: "idle", ...resolveProjectDefaultModel(allCanvases, canvas.id, config, "text") } },
+        { id: imageNodeId, type: CanvasNodeType.Image, title: `${shot.title} · 分镜图`, position: { x: x + 440, y }, width: 270, height: 480, metadata: { prompt: "根据已连接的镜头说明与参考素材，生成这个镜头的分镜画面。", status: "idle", ...resolveProjectDefaultModel(allCanvases, canvas.id, config, "image") } },
+        { id: videoNodeId, type: CanvasNodeType.Video, title: `${shot.title} · 视频`, position: { x: x + 830, y }, width: 270, height: 480, metadata: { prompt: "根据已连接的镜头说明、分镜图与参考素材，生成这个镜头的视频。", status: "idle", seconds: String(shot.seconds), ...resolveProjectDefaultModel(allCanvases, canvas.id, config, "video") } },
     ];
     const connections = [
         { id: nanoid(), fromNodeId: textNodeId, toNodeId: imageNodeId },
@@ -31,6 +34,8 @@ export function buildProductionShotCanvas(document: ProductionDocument, shot: Pr
         { id: nanoid(), fromNodeId: imageNodeId, toNodeId: videoNodeId },
     ];
     const usedReferences = new Set<string>();
+    // The new storyboard consumes an image slot once generated, even while it is empty.
+    const videoInputs: Array<Pick<GatewayInput, "kind">> = [{ kind: "image" }];
     let referenceY = y + 400;
     for (const assetId of shot.assetIds) {
         const asset = document.assets.find((item) => item.id === assetId);
@@ -52,8 +57,14 @@ export function buildProductionShotCanvas(document: ProductionDocument, shot: Pr
             }
             if ([CanvasNodeType.Text, CanvasNodeType.Image, CanvasNodeType.Panorama].includes(node.type)) connections.push({ id: nanoid(), fromNodeId: node.id, toNodeId: imageNodeId });
             connections.push({ id: nanoid(), fromNodeId: node.id, toNodeId: videoNodeId });
+            if (node.type !== CanvasNodeType.Text) videoInputs.push({ kind: node.type === CanvasNodeType.Video ? "video" : node.type === CanvasNodeType.Audio ? "audio" : "image" });
         }
     }
+    const video = nodes[2].metadata!;
+    const videoConfig = withFixedGatewayVideoSize({ ...config, model: video.model || config.videoModel || config.model, activeChannelId: video.channelId || config.videoChannelId, videoChannelId: video.channelId || config.videoChannelId, size: config.videoSize, videoSeconds: String(shot.seconds) });
+    const model = gatewayModel(videoConfig);
+    const countError = model && gatewayCountError(model, videoInputs, gatewayParameters(videoConfig));
+    if (countError) throw new Error(`镜头“${shot.title}”未放入画布：${countError}（含新建分镜图 1 张）。请减少资产参考，或调整项目默认视频模型。`);
     return {
         nodes: [...canvas.nodes, ...nodes], connections: [...canvas.connections, ...connections],
         shot: { ...shot, canvasId: canvas.id, textNodeId, imageNodeId, videoNodeId },

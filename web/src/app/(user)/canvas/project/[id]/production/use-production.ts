@@ -9,6 +9,7 @@ import { resolveMediaUrl } from "@/services/file-storage";
 import { readImageMeta } from "@/lib/image-utils";
 import { nanoid } from "nanoid";
 import { useUserStore } from "@/stores/use-user-store";
+import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useCanvasStore, workspaceCanvases } from "../../../stores/use-canvas-store";
 import type { ProductionDocument } from "../../../lib/production-types";
 import { assertProductionCanvasSaved, buildProductionShotCanvas, productionShotText } from "../../../utils/production-canvas";
@@ -18,11 +19,14 @@ import { fitNodeSize } from "../../../utils/canvas-node-size";
 import { buildProductionCandidate } from "../../../utils/production-candidates";
 import { appendProductionBreakdown, type ProductionBreakdownDraft } from "../../../utils/production-breakdown";
 import { bindImportedProduction } from "../../../utils/canvas-transfer";
+import { projectDefaultModelWarnings } from "../../../utils/workspace-settings";
 
 type Draft = { document: ProductionDocument; dirty: boolean };
 const documentCanvasIds = (value: ProductionDocument) => [...value.assets.flatMap((asset) => asset.references.map((ref) => ref.canvasId)), ...value.shots.flatMap((shot) => [shot.canvasId, ...shot.candidates.map((candidate) => candidate.canvasId)])].filter(Boolean);
 
 export function useProduction(workspaceId: string) {
+    const effectiveConfig = useEffectiveConfig();
+    const configRef = useRef(effectiveConfig); configRef.current = effectiveConfig;
     const token = useUserStore((state) => state.token);
     const userId = useUserStore((state) => state.user?.id || "");
     const sessionVersion = useUserStore((state) => state.sessionVersion);
@@ -238,7 +242,9 @@ export function useProduction(workspaceId: string) {
             if (!latest) throw new Error("参考画布已不存在，请重新选择");
             assertProductionCanvasSaved(source, latest);
         }
-        const built = buildProductionShotCanvas(value, shot, resolvedCanvases.find((item) => item.id === canvasId)!, resolvedCanvases);
+        const configState = useConfigStore.getState();
+        if (!configState.publicSettings || configState.isPublicSettingsLoading) throw new Error("平台模型配置尚未读取完成，请稍后再放入画布。");
+        const built = buildProductionShotCanvas(value, shot, resolvedCanvases.find((item) => item.id === canvasId)!, resolvedCanvases, configRef.current);
         const next = { ...value, shots: value.shots.map((item) => item.id === shotId ? built.shot : item) };
         await cache({ document: next, dirty: true }); assertSession();
         const beforeWrite = useCanvasStore.getState().projects.find((item) => item.id === canvasId);
@@ -253,6 +259,8 @@ export function useProduction(workspaceId: string) {
         store.updateProject(canvasId, { nodes: built.nodes, connections: built.connections });
         await syncCanvases([canvasId]);
         await saveDocument(next, false);
+        const warnings = projectDefaultModelWarnings(resolvedCanvases, canvasId, configRef.current);
+        if (warnings.length) setNotice(`镜头已放入画布并保存。${warnings.join("；")}`);
         return { canvasId, nodeId: built.shot.textNodeId };
     };
     const placeShot = (shotId: string, canvasId: string, rebuild = false) => run(() => placeShotOperation(shotId, canvasId, rebuild));
@@ -264,7 +272,7 @@ export function useProduction(workspaceId: string) {
         setNotice(`正在处理 ${ids.length} 个镜头；创建节点不会发起生成。`);
         for (const id of ids) {
             await placeShotOperation(id, canvasId); assertSession(); completed++;
-            setNotice(`已完成 ${completed} / ${ids.length} 个镜头的画布绑定并保存。若中断，已完成项保留；重试会复用完整绑定，不重复创建。`);
+            setNotice(`已完成 ${completed} / ${ids.length} 个镜头的画布绑定并保存。若中断，已完成项保留；重试会复用完整绑定，不重复创建。${projectDefaultModelWarnings(useCanvasStore.getState().projects, canvasId, configRef.current).join("；")}`);
         }
         return true;
     });

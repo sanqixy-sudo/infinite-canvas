@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Alert, App, Button, Input, Modal, Pagination, Select } from "antd";
+import { Alert, App, Button, Input, Modal, Pagination, Select, Spin } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Download, Film, Play, RefreshCw, RotateCcw, X } from "lucide-react";
 import { saveAs } from "file-saver";
@@ -21,13 +21,13 @@ export default function DeliveriesPage() {
     const ready = useUserStore((state) => state.isReady && !state.authError && Boolean(state.token && state.user?.id));
     const [type, setType] = useState("completed"), [keyword, setKeyword] = useState(""), [page, setPage] = useState(1);
     const [busy, setBusy] = useState(""), [error, setError] = useState("");
-    const [preview, setPreview] = useState<{ scope: string; item: ProductionDeliveryItem; url: string } | null>(null);
-    const operation = useRef<AbortController | null>(null), mounted = useRef(false);
+    const [preview, setPreview] = useState<{ scope: string; item: ProductionDeliveryItem; url: string; attempt: number; loading: boolean; error: string } | null>(null);
+    const operation = useRef<AbortController | null>(null), mounted = useRef(false), previewAttempt = useRef(0);
     const scope = `${userId}:${version}`;
     const list = useQuery({ queryKey: ["production-deliveries", scope, type, keyword, page], queryFn: () => getProductionDeliveries(token, { type, keyword, page, pageSize: 12 }), enabled: ready, refetchInterval: type === "" || type === "queued" || type === "running" ? 7000 : false, refetchIntervalInBackground: false });
     const current = () => { const state = useUserStore.getState(); return mounted.current && state.isReady && !state.authError && state.token === token && state.sessionVersion === version && state.user?.id === userId; };
     useEffect(() => { mounted.current = true; return () => { mounted.current = false; operation.current?.abort(); }; }, []);
-    useEffect(() => { operation.current?.abort(); operation.current = null; setBusy(""); setError(""); setPreview(null); setPage(1); }, [scope]);
+    useEffect(() => { operation.current?.abort(); operation.current = null; previewAttempt.current++; setBusy(""); setError(""); setPreview(null); setPage(1); }, [scope]);
     useEffect(() => { if (list.data && page > Math.max(1, Math.ceil(list.data.total / 12))) setPage(Math.max(1, Math.ceil(list.data.total / 12))); }, [list.data, page]);
     const perform = async (id: string, work: (signal: AbortSignal, assertCurrent: () => void) => Promise<void>) => {
         if (!current() || operation.current) return;
@@ -43,11 +43,21 @@ export default function DeliveriesPage() {
             if (!blob.size || !blob.type.startsWith("video/")) throw new Error("成片内容不可用，请检查账号文件");
             saveAs(blob, `${item.projectTitle || "作品"}-${item.episodeTitle}-v${item.revision}.mp4`.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_"));
         } else {
-            const url = await resolveMediaUrl(item.outputStorageKey); assertCurrent();
-            if (!url) throw new Error("成片文件不可用，请刷新列表或检查账号文件");
-            setPreview({ scope, item, url });
+            const attempt = ++previewAttempt.current;
+            setPreview({ scope, item, url: "", attempt, loading: true, error: "" });
+            try {
+                const url = await resolveMediaUrl(item.outputStorageKey); assertCurrent();
+                if (!url) throw new Error("成片文件不可用，请检查账号文件后重试");
+                setPreview((value) => value?.attempt === attempt ? { ...value, url } : value);
+            } catch (failure) {
+                if (current() && !signal.aborted) setPreview((value) => value?.attempt === attempt ? { ...value, loading: false, error: failure instanceof Error ? failure.message : "成片读取失败，请重试" } : value);
+            }
         }
     });
+    const closePreview = () => { previewAttempt.current++; operation.current?.abort(); operation.current = null; setBusy(""); setPreview(null); };
+    const previewState = (attempt: number, failure = "") => {
+        if (current()) setPreview((value) => value?.attempt === attempt && !value.error ? { ...value, loading: false, error: failure, url: failure ? "" : value.url } : value);
+    };
     const action = (item: ProductionDeliveryItem, action: "retry" | "cancel") => modal.confirm({ title: action === "retry" ? "按原快照重新合成？" : "取消本次合成？", content: action === "retry" ? "使用这次任务保存的镜头、音轨和字幕；当前计划的新修改不会加入。合成占用账号空间，不调用生成模型。" : "未完成的成片将停止处理，已有原始素材保留。", okText: action === "retry" ? "按原快照重试" : "取消合成", cancelText: "返回", onOk: () => perform(item.id, async (_signal, assertCurrent) => { await actionProductionRender(token, item.id, action); assertCurrent(); await list.refetch(); }) });
     return <main className="h-full overflow-y-auto"><div className="mx-auto max-w-[1320px] px-5 py-7 sm:px-8 lg:px-10">
         <header className="flex flex-wrap items-end justify-between gap-4"><div><p className="mb-2 text-xs text-muted-foreground">把最后一帧，交付成作品</p><h1 className="text-3xl font-semibold tracking-tight">我的成片</h1><p className="mt-3 text-sm leading-6 text-muted-foreground">集中查看各项目合成记录，预览、下载或返回分集继续编辑。这里只展示你的账号成片。</p></div><Link href="/production" className="inline-flex items-center gap-2 text-sm hover:underline">继续短剧制作<ArrowRight className="size-4" /></Link></header>
@@ -61,6 +71,12 @@ export default function DeliveriesPage() {
             </div>
         </article>)}</section> : <section className="rounded-2xl border border-dashed border-border px-6 py-16 text-center"><Film className="mx-auto mb-4 size-9 text-muted-foreground" strokeWidth={1.2} /><h2 className="font-medium">{keyword || type !== "completed" ? "暂无符合条件的合成记录" : "下一部成片，从镜头开始"}</h2><p className="mx-auto mt-3 max-w-md text-sm leading-6 text-muted-foreground">在制作计划中采用每个镜头的候选，完成音轨和字幕编辑，再到“分集交付”提交合成。</p><Link href="/production" className="mt-5 inline-flex items-center gap-2 text-sm font-medium">打开短剧制作<ArrowRight className="size-4" /></Link></section>}
         <Pagination className="mt-7" current={page} pageSize={12} total={list.data?.total || 0} onChange={setPage} showSizeChanger={false} hideOnSinglePage />
-        <Modal title={preview?.item.episodeTitle || "成片预览"} open={preview?.scope === scope} onCancel={() => setPreview(null)} footer={null} width={800} destroyOnHidden>{preview?.scope === scope && <><p className="mb-3 text-xs text-muted-foreground">{preview.item.projectTitle} · 计划版本 {preview.item.revision} · {preview.item.seconds} 秒</p><video key={preview.item.id} controls playsInline preload="metadata" src={preview.url} className="max-h-[70vh] w-full bg-muted object-contain" onError={() => setError("成片无法播放，请下载检查文件或刷新后重试")} /></>}</Modal>
+        <Modal title={preview?.item.episodeTitle || "成片预览"} open={ready && preview?.scope === scope} onCancel={closePreview} footer={null} width={800} destroyOnHidden>{ready && preview?.scope === scope && <>
+            <p className="mb-3 text-xs text-muted-foreground">{preview.item.projectTitle} · 计划版本 {preview.item.revision} · {preview.item.seconds} 秒</p>
+            {preview.error ? <div className="space-y-4 py-5"><Alert type="error" showIcon title="成片预览失败" description={preview.error} /><Button icon={<RefreshCw className="size-4" />} disabled={Boolean(busy)} onClick={() => media(preview.item, false)}>重新加载预览</Button><p className="text-xs text-muted-foreground">也可以关闭预览，下载成片检查文件。</p></div> : <>
+                {preview.loading && <div role="status" className="flex items-center justify-center gap-3 py-8 text-sm text-muted-foreground"><Spin size="small" />正在读取成片…</div>}
+                {preview.url && <video key={preview.attempt} controls playsInline preload="metadata" src={preview.url} className="max-h-[70vh] w-full bg-muted object-contain" onLoadedMetadata={() => previewState(preview.attempt)} onError={() => previewState(preview.attempt, "文件加载或播放失败，请重新加载；仍无法播放时，可下载检查文件或核对账号文件权限。")} />}
+            </>}
+        </>}</Modal>
     </div></main>;
 }

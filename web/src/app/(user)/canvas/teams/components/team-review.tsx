@@ -127,7 +127,7 @@ export default function TeamReview({ id, onBack }: { id: string; onBack: () => v
                         <div className="mt-2 flex flex-wrap justify-end gap-1">{comment.canResolve && <Button size="small" type="text" icon={comment.resolvedAt ? <RotateCcw className="size-3" /> : <Check className="size-3" />} disabled={busy} onClick={() => void act(() => setReviewCommentResolved(token, id, comment.id, !comment.resolvedAt))}>{comment.resolvedAt ? "重新打开" : "标记解决"}</Button>}{(comment.authorId === userId || value.canRevoke) && <Popconfirm title="删除这条意见？" onConfirm={() => act(() => deleteReviewComment(token, id, comment.id))}><Button size="small" type="text" disabled={busy}>删除</Button></Popconfirm>}</div>
                     </article>)}</div>
                     {!commentList ? <div className="py-4 text-center"><Spin size="small" /></div> : !commentList.total && <p className="py-4 text-center text-xs text-muted-foreground">{status === "open" ? "本镜头暂无待处理意见" : status === "resolved" ? "本镜头暂无已解决意见" : "还没有镜头意见"}</p>}
-                    <Pagination simple size="small" current={page} total={commentList?.total || 0} pageSize={20} showSizeChanger={false} disabled={busy} onChange={setPage} />
+                    <Pagination simple size="small" current={page} total={commentList?.total || 0} pageSize={20} showSizeChanger={false} hideOnSinglePage disabled={busy} onChange={setPage} />
                 </aside></>}
             </div>
         </>}
