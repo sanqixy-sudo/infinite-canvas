@@ -90,26 +90,26 @@ export function CanvasAgentSkillPopover({ selectedSkills, onSelect, onDeleteSele
     };
 
     const content = (
-        <div className="w-[420px] max-w-[calc(100vw-24px)]" onPointerDown={(event) => event.stopPropagation()}>
-            <div className="relative mb-3">
+        <div className="w-full" onPointerDown={(event) => event.stopPropagation()}>
+            <div className="relative mb-2">
                 <div className="text-sm font-semibold">Skill</div>
                 {tab === "user" ? (
                     <Button size="small" className="!absolute !right-0 !top-1/2 !-translate-y-1/2" icon={<FileUp className="size-3.5" />} onClick={() => fileInputRef.current?.click()}>导入</Button>
                 ) : null}
             </div>
-            <div className="mb-3 flex items-center gap-2">
+            <div className="mb-2 flex items-center gap-2">
                 <div className="flex shrink-0 rounded-lg p-0.5" style={{ background: theme.node.fill }}>
-                    <button type="button" className="rounded-md px-3 py-1.5 text-xs" style={tab === "system" ? { background: theme.toolbar.activeBg, color: theme.toolbar.activeText } : { color: theme.node.muted }} onClick={() => setTab("system")}>通用</button>
-                    <button type="button" className="rounded-md px-3 py-1.5 text-xs" style={tab === "user" ? { background: theme.toolbar.activeBg, color: theme.toolbar.activeText } : { color: theme.node.muted }} onClick={() => setTab("user")}>我的</button>
+                    <button type="button" className="rounded-md px-2.5 py-1.5 text-xs" style={tab === "system" ? { background: theme.toolbar.activeBg, color: theme.toolbar.activeText } : { color: theme.node.muted }} onClick={() => setTab("system")}>通用</button>
+                    <button type="button" className="rounded-md px-2.5 py-1.5 text-xs" style={tab === "user" ? { background: theme.toolbar.activeBg, color: theme.toolbar.activeText } : { color: theme.node.muted }} onClick={() => setTab("user")}>我的</button>
                 </div>
                 <Input allowClear size="small" prefix={<Search className="size-3.5 opacity-55" />} placeholder="搜索 Skill" value={query} onChange={(event) => setQuery(event.target.value)} />
             </div>
-            <div className="thin-scrollbar h-[260px] overflow-y-auto">
+            <div className="thin-scrollbar max-h-[220px] overflow-y-auto">
                 <Spin spinning={isLoading}>
                     {skills.length ? skills.map((skill) => (
                         <div
                             key={skill.id}
-                            className="group flex items-center gap-2 rounded-xl px-2 py-2 transition hover:bg-[var(--skill-hover-bg)]"
+                            className="group flex items-center gap-2 rounded-lg px-1.5 py-1.5 transition hover:bg-[var(--skill-hover-bg)]"
                             style={{ "--skill-hover-bg": theme.toolbar.itemHover } as CSSProperties}
                         >
                             <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => selectSkill(skill)}>
@@ -159,7 +159,7 @@ export function CanvasAgentSkillPopover({ selectedSkills, onSelect, onDeleteSele
                 open={open}
                 onOpenChange={setOpen}
                 content={content}
-                styles={{ container: { padding: 14, background: theme.toolbar.panel, color: theme.node.text, border: `1px solid ${theme.node.stroke}`, borderRadius: 16 } }}
+                styles={{ container: { width: 320, maxWidth: "calc(100vw - 24px)", maxHeight: "calc(100dvh - 24px)", overflowY: "auto", padding: 10, background: theme.toolbar.panel, color: theme.node.text, border: `1px solid ${theme.node.stroke}`, borderRadius: 12 } }}
             >
                 <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" style={{ color: theme.node.text }} icon={<Wrench className="size-4" />} title="Skill" aria-label="Skill" />
             </Popover>

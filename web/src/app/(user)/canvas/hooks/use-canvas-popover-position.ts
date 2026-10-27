@@ -28,7 +28,7 @@ export function observeCanvasAnchor(trigger: HTMLElement, onPositionChange: () =
 }
 
 /** Keep portal panels readable while following their trigger through canvas pan and zoom. */
-export function useCanvasPopoverPosition(open: boolean, triggerRef: RefObject<HTMLElement | null>, panelRef: RefObject<HTMLElement | null>, width: number, placement: Placement = "topLeft", maxHeight = 360, getAnchorRect?: () => DOMRect | null) {
+export function useCanvasPopoverPosition(open: boolean, triggerRef: RefObject<HTMLElement | null>, panelRef: RefObject<HTMLElement | null>, width: number, placement: Placement = "topLeft", maxHeight = 320, getAnchorRect?: () => DOMRect | null) {
     const [style, setStyle] = useState<CSSProperties>({ position: "fixed", width, visibility: "hidden" });
 
     useLayoutEffect(() => {

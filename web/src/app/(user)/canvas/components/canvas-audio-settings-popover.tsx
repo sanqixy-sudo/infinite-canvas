@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Settings2 } from "lucide-react";
 import { Button, ConfigProvider } from "antd";
@@ -27,16 +27,24 @@ type CanvasAudioSettingsPopoverProps = {
     resourceOptions?: CanvasVideoResourceOption[];
     metadata?: CanvasNodeMetadata;
     onMetadataChange?: (patch: Partial<CanvasNodeMetadata>) => void;
+    onOpenChange?: (open: boolean) => void;
     buttonClassName?: string;
     placement?: "topLeft" | "top" | "topRight" | "bottomLeft" | "bottom" | "bottomRight";
 };
 
-export function CanvasAudioSettingsPopover({ config, onConfigChange, resourceOptions = [], metadata, onMetadataChange, buttonClassName, placement = "topLeft" }: CanvasAudioSettingsPopoverProps) {
+export function CanvasAudioSettingsPopover({ config, onConfigChange, resourceOptions = [], metadata, onMetadataChange, onOpenChange, buttonClassName, placement = "topLeft" }: CanvasAudioSettingsPopoverProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const buttonRef = useRef<HTMLSpanElement>(null);
     const panelRef = useRef<HTMLDivElement>(null);
+    const popupClassName = `canvas-audio-settings-${useId()}`;
     const [open, setOpen] = useState(false);
-    const positionStyle = useCanvasPopoverPosition(open, buttonRef, panelRef, 356, placement);
+    const positionStyle = useCanvasPopoverPosition(open, buttonRef, panelRef, 300, placement);
+
+    useEffect(() => {
+        if (!open) return;
+        onOpenChange?.(true);
+        return () => onOpenChange?.(false);
+    }, [open, onOpenChange]);
 
     useEffect(() => {
         if (!open) return;
@@ -44,6 +52,7 @@ export function CanvasAudioSettingsPopover({ config, onConfigChange, resourceOpt
             const target = event.target;
             if (!(target instanceof Node)) return;
             if (buttonRef.current?.contains(target) || panelRef.current?.contains(target)) return;
+            if (target instanceof Element && target.closest(`.${CSS.escape(popupClassName)}`)) return;
             setOpen(false);
         };
 
@@ -51,11 +60,19 @@ export function CanvasAudioSettingsPopover({ config, onConfigChange, resourceOpt
         return () => {
             window.removeEventListener("pointerdown", closeOnOutsidePointer, true);
         };
-    }, [open]);
+    }, [open, popupClassName]);
 
     const audioOptions = useMemo(() => resourceOptions.filter((item) => item.kind === "audio"), [resourceOptions]);
     const cloneAudioNodeId = validCloneAudioNodeId(isAutoDLConfig(config) ? metadata?.referenceAudioNodeId : metadata?.mimoVoiceCloneAudioNodeId, audioOptions);
-    const panel = open ? <AudioSettingsPortal positionStyle={positionStyle} panelRef={panelRef} theme={theme} config={config} onConfigChange={onConfigChange} audioOptions={audioOptions} cloneAudioNodeId={cloneAudioNodeId} onMetadataChange={onMetadataChange} /> : null;
+    const panel = open ? (
+        <ConfigProvider
+            theme={{ token: { controlHeight: 30, fontSize: 12 }, components: { Select: { optionHeight: 28, optionFontSize: 12 } } }}
+            getPopupContainer={() => document.body}
+            select={{ classNames: { popup: { root: popupClassName } }, styles: { popup: { root: { zIndex: 1300, background: theme.node.panel, maxHeight: "min(224px, calc(50dvh - 24px))", overflowY: "auto" } } } }}
+        >
+            <AudioSettingsPortal positionStyle={positionStyle} panelRef={panelRef} theme={theme} config={config} onConfigChange={onConfigChange} audioOptions={audioOptions} cloneAudioNodeId={cloneAudioNodeId} onMetadataChange={onMetadataChange} />
+        </ConfigProvider>
+    ) : null;
 
     return (
         <>
@@ -73,19 +90,19 @@ function AudioSettingsPortal({ positionStyle, panelRef, theme, config, onConfigC
     const style = {
         ...positionStyle,
         zIndex: 1200,
-        background: theme.toolbar.panel,
-        borderRadius: 18,
-        boxShadow: "0 18px 54px rgba(28, 25, 23, 0.16)",
-        padding: 18,
+        background: theme.node.panel,
+        borderRadius: 12,
+        boxShadow: "0 8px 28px rgba(0, 0, 0, 0.14)",
+        padding: 12,
         overflowY: "auto",
         color: theme.node.text,
     } as const;
     const model = config.model || config.audioModel || "";
 
     return createPortal(
-        <div ref={panelRef} className="canvas-image-settings-popover" style={style} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
-            <div className="space-y-4">
-                <div className="text-lg font-semibold">音频设置</div>
+        <div ref={panelRef} data-canvas-no-zoom className="canvas-image-settings-popover thin-scrollbar overscroll-contain" style={style} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
+            <div className="space-y-3">
+                <div className="text-sm font-semibold">音频设置</div>
                 {isMimoVoiceCloneModel(model) || isAutoDLConfig(config, model) ? (
                     <ResourceSinglePicker
                         label="参考音频"
@@ -97,9 +114,7 @@ function AudioSettingsPortal({ positionStyle, panelRef, theme, config, onConfigC
                         onChange={(value) => onMetadataChange?.(isAutoDLConfig(config, model) ? { referenceAudioNodeId: value || undefined } : { mimoVoiceCloneAudioNodeId: value || undefined })}
                     />
                 ) : null}
-                <ConfigProvider getPopupContainer={(trigger) => trigger?.parentElement || panelRef.current || document.body}>
-                    <AudioSettingsPanel config={config} onConfigChange={onConfigChange} theme={theme} showTitle={false} className="space-y-4" />
-                </ConfigProvider>
+                <AudioSettingsPanel config={config} onConfigChange={onConfigChange} theme={theme} showTitle={false} className="space-y-3 [&_.text-sm]:text-xs [&_.grid]:gap-1.5 [&_.h-9]:h-[30px] [&_[class~='space-y-2.5']]:space-y-1.5 [&_textarea]:h-16 [&_textarea]:px-2 [&_textarea]:py-1.5" />
             </div>
         </div>,
         document.body,

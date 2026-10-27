@@ -428,7 +428,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const [pendingPanoramaImport, setPendingPanoramaImport] = useState<PendingPanoramaImport | null>(null);
     const [projectLoaded, setProjectLoaded] = useState(false);
     const [toolbarNodeId, setToolbarNodeId] = useState<string | null>(null);
-    const [nodeImageSettingsOpen, setNodeImageSettingsOpen] = useState(false);
+    const [nodeSettingsOpen, setNodeSettingsOpen] = useState(false);
     const [dialogNodeId, setDialogNodeId] = useState<string | null>(null);
     const [openDirectorNodeId, setOpenDirectorNodeId] = useState<string | null>(null);
     const [infoNodeId, setInfoNodeId] = useState<string | null>(null);
@@ -867,10 +867,6 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     }, [hasLoadingTimedNodes]);
 
     useEffect(() => {
-        if (!dialogNodeId) setNodeImageSettingsOpen(false);
-    }, [dialogNodeId]);
-
-    useEffect(() => {
         if (!projectLoaded) return;
         if (viewportSaveTimerRef.current) clearTimeout(viewportSaveTimerRef.current);
         viewportSaveTimerRef.current = setTimeout(() => {
@@ -957,10 +953,10 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
     const keepNodeToolbar = useCallback(
         (nodeId: string) => {
-            if (nodeDraggingRef.current || nodeImageSettingsOpen || !selectedNodeIdsRef.current.has(nodeId)) return;
+            if (nodeDraggingRef.current || nodeSettingsOpen || !selectedNodeIdsRef.current.has(nodeId)) return;
             setToolbarNodeId(nodeId);
         },
-        [nodeImageSettingsOpen],
+        [nodeSettingsOpen],
     );
 
     const hideNodeToolbar = useCallback(() => { }, []);
@@ -4524,10 +4520,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                                         onStop={handleStopNode}
                                         onDisconnectReference={disconnectNodeReference}
                                         onStartReferenceSelection={startNodeReferenceSelection}
-                                        onImageSettingsOpenChange={(open) => {
-                                            setNodeImageSettingsOpen(open);
-                                            if (open) setToolbarNodeId(null);
-                                        }}
+                                        onSettingsOpenChange={setNodeSettingsOpen}
                                     />
                                 )
                             }
@@ -4537,6 +4530,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                                 ) : (
                                     <CanvasConfigNodePanel
                                         node={contentNode}
+                                        onSettingsOpenChange={setNodeSettingsOpen}
                                         isRunning={runningNodeId === contentNode.id}
                                         inputSummary={getInputSummary(configInputsById.get(contentNode.id) || [])}
                                         videoFrameOptions={videoFrameOptionsByNodeId.get(contentNode.id) || []}
@@ -4628,7 +4622,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 ) : null}
 
                 <CanvasNodeHoverToolbar
-                    node={isNodeDragging || nodeImageSettingsOpen ? null : toolbarNode}
+                    node={isNodeDragging || nodeSettingsOpen ? null : toolbarNode}
                     viewport={viewport}
                     onKeep={keepNodeToolbar}
                     onLeave={hideNodeToolbar}
@@ -4906,6 +4900,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
                 <Modal
                     title="清空画布？"
+                    width={360}
                     open={clearConfirmOpen}
                     centered
                     onCancel={() => setClearConfirmOpen(false)}
@@ -5326,8 +5321,8 @@ function CanvasTopBar({
                     ) : null}
                 </div>
             </div>
-            <Modal title="快捷键" open={shortcutsOpen} onCancel={() => setShortcutsOpen(false)} footer={null} centered>
-                <div className="space-y-2 border-t pt-4 text-sm" style={{ borderColor: theme.node.stroke }}>
+            <Modal title="快捷键" open={shortcutsOpen} width={400} onCancel={() => setShortcutsOpen(false)} footer={null} centered styles={{ body: { maxHeight: "calc(100dvh - 180px)", overflowY: "auto" } }}>
+                <div className="space-y-2 border-t pt-3 text-[13px]" style={{ borderColor: theme.node.stroke }}>
                     <Shortcut keys={["Space", "拖动"]} value="临时反转选择/移动工具" />
                     <Shortcut keys={["滚轮"]} value="缩放画布" />
                     <Shortcut keys={["拖动"]} value="使用当前工具操作画布" />
@@ -5355,22 +5350,23 @@ function MenuLabel({ text, shortcut }: { text: string; shortcut: string }) {
 }
 
 function Shortcut({ keys, value }: { keys: string[]; value: string }) {
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
     return (
-        <div className="grid grid-cols-[minmax(0,1fr)_120px] items-center gap-6 rounded-lg px-1 py-1.5">
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-3 rounded-lg px-1 py-1">
             <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                 {keys.map((key, index) => (
                     <span key={`${key}-${index}`} className="flex items-center gap-1.5">
                         {index ? <span className="text-xs opacity-35">+</span> : null}
                         <kbd
-                            className="min-w-9 rounded-md border px-2.5 py-1.5 text-center text-xs font-medium leading-none shadow-[inset_0_-1px_0_rgba(0,0,0,.08),0_1px_2px_rgba(0,0,0,.06)]"
-                            style={{ borderColor: "rgba(120,113,108,.28)", background: "linear-gradient(#fff, rgba(245,245,244,.92))", color: "rgb(68,64,60)" }}
+                            className="min-w-7 rounded-md border px-1.5 py-1 text-center text-xs font-medium leading-none"
+                            style={{ borderColor: theme.node.stroke, background: theme.node.fill, color: theme.node.text }}
                         >
                             {key}
                         </kbd>
                     </span>
                 ))}
             </span>
-            <span className="text-right text-sm opacity-55">{value}</span>
+            <span className="text-right text-xs opacity-65">{value}</span>
         </div>
     );
 }

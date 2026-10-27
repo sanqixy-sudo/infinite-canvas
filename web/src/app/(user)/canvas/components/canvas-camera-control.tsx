@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Camera, ChevronDown, ChevronUp, X } from "lucide-react";
+import { Camera, X } from "lucide-react";
 import { Button, Switch, Tooltip } from "antd";
 
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
@@ -23,6 +23,7 @@ import { useCanvasPopoverPosition } from "../hooks/use-canvas-popover-position";
 type CanvasCameraControlProps = {
     value?: CameraControlOptions;
     onChange: (value: CameraControlOptions) => void;
+    onOpenChange?: (open: boolean) => void;
     buttonClassName?: string;
 };
 
@@ -34,21 +35,24 @@ const DEFAULT_CAMERA_CONTROL: CameraControlOptions = {
     aperture: 4,
 };
 
-const CAMERA_IDS = CAMERA_PROFILES.map((item) => item.id);
-const LENS_IDS = LENS_PROFILES.map((item) => item.id);
-
-export function CanvasCameraControl({ value, onChange, buttonClassName }: CanvasCameraControlProps) {
+export function CanvasCameraControl({ value, onChange, onOpenChange, buttonClassName }: CanvasCameraControlProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const buttonRef = useRef<HTMLSpanElement>(null);
     const panelRef = useRef<HTMLDivElement>(null);
     const [open, setOpen] = useState(false);
-    const positionStyle = useCanvasPopoverPosition(open, buttonRef, panelRef, 900, "top");
+    const positionStyle = useCanvasPopoverPosition(open, buttonRef, panelRef, 320, "top");
     const cameraControl = value || DEFAULT_CAMERA_CONTROL;
     const camera = CAMERA_PROFILES.find((item) => item.id === cameraControl.camera) || CAMERA_PROFILES[0];
     const lens = LENS_PROFILES.find((item) => item.id === cameraControl.lens) || LENS_PROFILES[0];
     const focalMeta = FOCAL_LENGTH_META[cameraControl.focalLength];
     const apertureMeta = APERTURE_META[cameraControl.aperture];
     const updateCameraControl = (patch: Partial<CameraControlOptions>) => onChange({ ...cameraControl, ...patch });
+
+    useEffect(() => {
+        if (!open) return;
+        onOpenChange?.(true);
+        return () => onOpenChange?.(false);
+    }, [open, onOpenChange]);
 
     useEffect(() => {
         if (!open) return;
@@ -70,10 +74,10 @@ export function CanvasCameraControl({ value, onChange, buttonClassName }: Canvas
         ...positionStyle,
         zIndex: 1200,
         overflowY: "auto",
-        background: theme.toolbar.panel,
+        background: theme.node.panel,
         border: "1px solid " + theme.toolbar.border,
-        borderRadius: 18,
-        boxShadow: "0 18px 54px rgba(28, 25, 23, 0.16)",
+        borderRadius: 12,
+        boxShadow: "0 8px 28px rgba(0, 0, 0, 0.14)",
         color: theme.node.text,
     } as const;
 
@@ -99,88 +103,39 @@ export function CanvasCameraControl({ value, onChange, buttonClassName }: Canvas
                 ? createPortal(
                       <div
                           ref={panelRef}
+                          data-canvas-no-zoom
+                          className="thin-scrollbar overscroll-contain"
                           style={panelStyle}
                           onPointerDown={(event) => event.stopPropagation()}
                           onMouseDown={(event) => event.stopPropagation()}
                           onClick={(event) => event.stopPropagation()}
                           onWheel={(event) => event.stopPropagation()}
                       >
-                          <div className="flex items-center justify-between border-b px-6 py-4" style={{ borderColor: theme.toolbar.border }}>
-                              <h2 className="text-base font-semibold">摄像机</h2>
-                              <button type="button" className="grid size-8 place-items-center rounded-lg transition hover:opacity-70" style={{ color: theme.node.muted }} aria-label="关闭" onClick={() => setOpen(false)}>
-                                  <X className="size-5" />
-                              </button>
-                          </div>
-
-                          <div className="px-6 py-5">
-                              <div className="overflow-x-auto">
-                                  <div className="grid min-w-[840px] grid-cols-4">
-                                      <SettingColumn
-                                          theme={theme}
-                                          label="相机"
-                                          tooltipTitle={camera.zhName + " · " + camera.label}
-                                          tooltipDesc={camera.description}
-                                          tooltipUseCase={camera.useCase}
-                                          visual={<CameraVisual profile={camera} theme={theme} />}
-                                          caption={camera.label}
-                                          onPrevious={cameraControl.camera === CAMERA_IDS[0] ? undefined : () => updateCameraControl({ camera: cycleValue(CAMERA_IDS, cameraControl.camera, -1) })}
-                                          onNext={cameraControl.camera === CAMERA_IDS[CAMERA_IDS.length - 1] ? undefined : () => updateCameraControl({ camera: cycleValue(CAMERA_IDS, cameraControl.camera, 1) })}
-                                      />
-                                      <SettingColumn
-                                          theme={theme}
-                                          separator
-                                          label="镜头"
-                                          tooltipTitle={lens.zhName + " · " + lens.label}
-                                          tooltipDesc={lens.description}
-                                          tooltipUseCase={lens.useCase}
-                                          visual={<LensVisual profile={lens} theme={theme} />}
-                                          caption={lens.label}
-                                          onPrevious={cameraControl.lens === LENS_IDS[0] ? undefined : () => updateCameraControl({ lens: cycleValue(LENS_IDS, cameraControl.lens, -1) })}
-                                          onNext={cameraControl.lens === LENS_IDS[LENS_IDS.length - 1] ? undefined : () => updateCameraControl({ lens: cycleValue(LENS_IDS, cameraControl.lens, 1) })}
-                                      />
-                                      <SettingColumn
-                                          theme={theme}
-                                          separator
-                                          label="焦距"
-                                          tooltipTitle={cameraControl.focalLength + "mm · " + (focalMeta?.zhName || "")}
-                                          tooltipDesc={focalMeta?.description}
-                                          tooltipUseCase={focalMeta?.useCase}
-                                          badge={focalMeta?.zhName}
-                                          visual={
-                                              <div className="flex flex-col items-center">
-                                                  <div className="text-5xl font-light leading-none" style={{ color: theme.node.text }}>{cameraControl.focalLength}</div>
-                                                  <div className="mt-2 text-xs tracking-wider" style={{ color: theme.node.faint }}>mm</div>
-                                              </div>
-                                          }
-                                          caption="mm"
-                                          onPrevious={cameraControl.focalLength === FOCAL_LENGTHS[0] ? undefined : () => updateCameraControl({ focalLength: cycleValue(FOCAL_LENGTHS, cameraControl.focalLength, -1) })}
-                                          onNext={cameraControl.focalLength === FOCAL_LENGTHS[FOCAL_LENGTHS.length - 1] ? undefined : () => updateCameraControl({ focalLength: cycleValue(FOCAL_LENGTHS, cameraControl.focalLength, 1) })}
-                                      />
-                                      <SettingColumn
-                                          theme={theme}
-                                          separator
-                                          label="光圈"
-                                          tooltipTitle={"f/" + cameraControl.aperture + " · " + (apertureMeta?.zhName || "")}
-                                          tooltipDesc={apertureMeta?.description}
-                                          tooltipUseCase={apertureMeta?.useCase}
-                                          badge={apertureMeta?.zhName}
-                                          visual={
-                                              <div className="flex items-baseline">
-                                                  <span className="text-2xl font-light" style={{ color: theme.node.muted }}>f/</span>
-                                                  <span className="text-5xl font-light leading-none" style={{ color: theme.node.text }}>{cameraControl.aperture}</span>
-                                              </div>
-                                          }
-                                          caption={"f/" + cameraControl.aperture}
-                                          onPrevious={cameraControl.aperture === APERTURES[0] ? undefined : () => updateCameraControl({ aperture: cycleValue(APERTURES, cameraControl.aperture, -1) })}
-                                          onNext={cameraControl.aperture === APERTURES[APERTURES.length - 1] ? undefined : () => updateCameraControl({ aperture: cycleValue(APERTURES, cameraControl.aperture, 1) })}
-                                      />
-                                  </div>
-                              </div>
-
-                              <div className="mt-6 flex items-center justify-end gap-2">
-                                  <span className="text-sm" style={{ color: cameraControl.enabled ? theme.node.text : theme.node.muted }}>{cameraControl.enabled ? "开启" : "关闭"}</span>
+                          <div className="flex h-11 items-center justify-between border-b px-3" style={{ borderColor: theme.toolbar.border }}>
+                              <h2 className="text-sm font-semibold">摄像机</h2>
+                              <div className="flex items-center gap-2">
+                                  <span className="text-xs" style={{ color: theme.node.muted }}>{cameraControl.enabled ? "已开启" : "未开启"}</span>
                                   <Switch size="small" checked={cameraControl.enabled} aria-label="摄像机控制" onChange={(enabled) => updateCameraControl({ enabled })} />
+                                  <button type="button" className="grid size-6 place-items-center rounded-md transition hover:opacity-70" style={{ color: theme.node.muted }} aria-label="关闭摄像机设置" onClick={() => setOpen(false)}><X className="size-4" /></button>
                               </div>
+                          </div>
+                          <div className="space-y-2 p-3">
+                              {[
+                                  { label: "相机", value: camera.id, description: camera.zhName + " · " + camera.description, useCase: camera.useCase, visual: <CameraVisual profile={camera} theme={theme} />, options: CAMERA_PROFILES.map((item) => ({ value: item.id, label: item.label })), change: (next: string | number) => updateCameraControl({ camera: String(next) }) },
+                                  { label: "镜头", value: lens.id, description: lens.zhName + " · " + lens.description, useCase: lens.useCase, visual: <LensVisual profile={lens} theme={theme} />, options: LENS_PROFILES.map((item) => ({ value: item.id, label: item.label })), change: (next: string | number) => updateCameraControl({ lens: String(next) }) },
+                                  { label: "焦距", value: cameraControl.focalLength, description: focalMeta?.description, useCase: focalMeta?.useCase, visual: null, options: FOCAL_LENGTHS.map((value) => ({ value, label: `${value} mm · ${FOCAL_LENGTH_META[value]?.zhName || ""}` })), change: (next: string | number) => updateCameraControl({ focalLength: Number(next) }) },
+                                  { label: "光圈", value: cameraControl.aperture, description: apertureMeta?.description, useCase: apertureMeta?.useCase, visual: null, options: APERTURES.map((value) => ({ value, label: `f/${value} · ${APERTURE_META[value]?.zhName || ""}` })), change: (next: string | number) => updateCameraControl({ aperture: Number(next) }) },
+                              ].map((setting) => (
+                                  <div key={setting.label} className="flex min-h-8 items-center gap-2">
+                                      <Tooltip title={<div className="max-w-56 text-xs">{setting.description}{setting.useCase ? <div className="mt-1 opacity-75">适合：{setting.useCase}</div> : null}</div>} trigger={["hover", "focus"]} mouseEnterDelay={0.7} color={theme.node.panel} zIndex={1300}>
+                                          <span tabIndex={0} className="w-8 shrink-0 cursor-help text-xs" style={{ color: theme.node.muted }}>{setting.label}</span>
+                                      </Tooltip>
+                                      {setting.visual ? <span className="w-8 shrink-0">{setting.visual}</span> : null}
+                                      <select aria-label={setting.label} className="h-8 min-w-0 flex-1 rounded-md border px-2 text-xs outline-offset-2" style={{ background: theme.node.fill, borderColor: theme.node.stroke, color: theme.node.text }} value={setting.value} onChange={(event) => setting.change(event.target.value)}>
+                                          {setting.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                                      </select>
+                                  </div>
+                              ))}
                           </div>
                       </div>,
                       document.body,
@@ -190,52 +145,13 @@ export function CanvasCameraControl({ value, onChange, buttonClassName }: Canvas
     );
 }
 
-type SettingColumnProps = {
-    theme: CanvasTheme;
-    separator?: boolean;
-    label: string;
-    tooltipTitle: string;
-    tooltipDesc?: string;
-    tooltipUseCase?: string;
-    badge?: ReactNode;
-    visual: ReactNode;
-    caption: string;
-    onPrevious?: () => void;
-    onNext?: () => void;
-};
-
-function SettingColumn({ theme, separator, label, tooltipTitle, tooltipDesc, tooltipUseCase, badge, visual, caption, onPrevious, onNext }: SettingColumnProps) {
-    const tooltip = (
-        <div className="max-w-64">
-            <div className="font-medium">{tooltipTitle}</div>
-            {tooltipDesc ? <div className="mt-1 text-xs opacity-80">{tooltipDesc}</div> : null}
-            {tooltipUseCase ? <div className="mt-2 text-xs opacity-70">使用场景：{tooltipUseCase}</div> : null}
-        </div>
-    );
-
-    return (
-        <div className="flex flex-col items-center px-5" style={{ borderLeft: separator ? "1px solid " + theme.node.stroke : undefined }}>
-            <Button type="text" disabled={!onPrevious} className="group !h-8 !w-full !p-0 hover:!bg-transparent" style={{ color: theme.node.faint }} icon={<ChevronUp className="h-5 w-8 rounded-md p-0.5 transition-colors group-hover:bg-foreground/5 group-hover:text-foreground/80" />} aria-label={"上一项" + label} onClick={onPrevious} />
-            <Tooltip title={tooltip} mouseEnterDelay={0.7} color={theme.node.panel} zIndex={1300} getPopupContainer={(trigger) => trigger.parentElement || document.body}>
-                <div className="relative flex h-[180px] w-full max-w-[180px] cursor-help flex-col items-center justify-between rounded-2xl border px-4 py-3 transition-colors" style={{ background: theme.node.fill, borderColor: theme.node.stroke }}>
-                    <span className="text-sm font-medium" style={{ color: theme.node.muted }}>{label}</span>
-                    <div className="flex flex-1 items-center justify-center">{visual}</div>
-                    {badge ? <span className="absolute right-2 top-2.5 rounded-md px-2 py-0.5 text-xs font-medium" style={{ background: theme.toolbar.activeBg, color: theme.toolbar.activeText }}>{badge}</span> : null}
-                </div>
-            </Tooltip>
-            <Button type="text" disabled={!onNext} className="group !h-8 !w-full !p-0 hover:!bg-transparent" style={{ color: theme.node.faint }} icon={<ChevronDown className="h-5 w-8 rounded-md p-0.5 transition-colors group-hover:bg-foreground/5 group-hover:text-foreground/80" />} aria-label={"下一项" + label} onClick={onNext} />
-            <span className="max-w-full truncate text-center text-sm" style={{ color: theme.node.muted }}>{caption}</span>
-        </div>
-    );
-}
-
 function CameraVisual({ profile, theme }: { profile: CameraProfile; theme: CanvasTheme }) {
     const body = profile.bodyColor;
     const accent = profile.accentColor;
     const dark = theme.canvas.background;
     const detail = theme.node.panel;
     const text = theme.node.muted;
-    const svg = (children: ReactNode) => <svg viewBox="0 0 72 52" className="h-20 w-full" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">{children}</svg>;
+    const svg = (children: ReactNode) => <svg viewBox="0 0 72 52" className="h-7 w-full" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">{children}</svg>;
 
     switch (profile.id) {
         case "panavision_dxl2":
@@ -262,7 +178,7 @@ function CameraVisual({ profile, theme }: { profile: CameraProfile; theme: Canva
 function LensVisual({ profile, theme }: { profile: LensProfile; theme: CanvasTheme }) {
     const rings = profile.id.startsWith("anamorphic") ? 4 : 3;
     return (
-        <svg viewBox="0 0 88 56" className="h-20 w-full" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <svg viewBox="0 0 88 56" className="h-7 w-full" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
             <rect x="8" y="17" width="68" height="24" rx="5" fill={profile.lensColor} stroke={theme.node.faint} />
             {Array.from({ length: rings }).map((_, index) => <rect key={index} x={18 + index * 14} y="17" width="5" height="24" fill={profile.ringColor} opacity="0.65" />)}
             <circle cx="72" cy="29" r="10" fill={theme.canvas.background} stroke={profile.ringColor} strokeWidth="2" />
@@ -272,7 +188,3 @@ function LensVisual({ profile, theme }: { profile: LensProfile; theme: CanvasThe
     );
 }
 
-function cycleValue<T>(values: readonly T[], value: T, direction: -1 | 1): T {
-    const index = values.indexOf(value);
-    return values[Math.min(Math.max(index + direction, 0), values.length - 1)];
-}
