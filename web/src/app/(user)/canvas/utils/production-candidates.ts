@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid";
-import type { ProductionCandidate, ProductionShot } from "../lib/production-types";
+import type { ProductionCandidate, ProductionDocument, ProductionShot } from "../lib/production-types";
 import type { CanvasProject } from "../stores/use-canvas-store";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { cloneCanvasSelection } from "./canvas-node-duplicate";
@@ -47,6 +47,21 @@ export function isProductionCandidateValid(candidate: ProductionCandidate, canva
     if (!node || node.type !== candidate.kind || !isFinishedMedia(node)) return false;
     if (candidate.storageKey) return !candidate.content && candidate.storageKey === node.metadata?.storageKey;
     return !node.metadata?.storageKey && isMediaUrl(candidate.content) && candidate.content === node.metadata?.content;
+}
+
+/** Reuse one account file for every intact candidate of this local file; keep source nodes unchanged. */
+export function archiveProductionCandidates(document: ProductionDocument, source: ProductionCandidate, canvases: CanvasProject[], uploaded: { storageKey: string; url: string; bytes: number; mimeType: string }) {
+    if (!source.storageKey || !isProductionCandidateValid(source, canvases)) throw new Error("候选文件已变化，请重新打开候选后重试");
+    if (!/^server:[^:/\\]+$/.test(uploaded.storageKey)) throw new Error("文件未保存到账号，无法用于服务端成片");
+    const nodes = new Set<string>();
+    const shots = document.shots.map((shot) => ({ ...shot, candidates: shot.candidates.map((candidate) => {
+        if (candidate.kind !== source.kind || candidate.storageKey !== source.storageKey || !isProductionCandidateValid(candidate, canvases)) return candidate;
+        nodes.add(`${candidate.canvasId}:${candidate.nodeId}`);
+        return { ...candidate, storageKey: uploaded.storageKey, content: "" };
+    }) }));
+    return { document: { ...document, shots }, canvases: canvases.filter((canvas) => canvas.nodes.some((node) => nodes.has(`${canvas.id}:${node.id}`))).map((canvas) => ({
+        ...canvas, nodes: canvas.nodes.map((node) => nodes.has(`${canvas.id}:${node.id}`) ? { ...node, metadata: { ...node.metadata, storageKey: uploaded.storageKey, content: uploaded.url, bytes: uploaded.bytes, mimeType: uploaded.mimeType } } : node),
+    })) };
 }
 
 export type ProductionShotState = {

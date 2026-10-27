@@ -1,4 +1,4 @@
-import { apiDelete, apiGet, apiPost, compactApiParams } from "@/services/api/request";
+import { apiDelete, apiGet, apiPost, apiUpload, compactApiParams } from "@/services/api/request";
 import { notifyAccountWalletRefresh } from "@/lib/account-wallet-events";
 import type { UserWebDAVStorageProvider } from "@/services/image-storage";
 import { useUserStore } from "@/stores/use-user-store";
@@ -9,6 +9,14 @@ export type RegisteredStorageObject = {
     bytes: number;
     mimeType: string;
 };
+
+export async function uploadAccountStorageFile(token: string, file: Blob, filename: string) {
+    const body = new FormData();
+    body.append("file", file, filename);
+    const result = await apiUpload<RegisteredStorageObject>("/api/v1/files", body, token);
+    notifyAccountWalletRefresh();
+    return result;
+}
 
 export type StorageObjectInfo = {
     id: string;

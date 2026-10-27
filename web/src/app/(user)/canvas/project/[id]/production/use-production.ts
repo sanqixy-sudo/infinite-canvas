@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import localforage from "localforage";
 import { createProduction, deleteProduction, getProduction, saveProduction } from "@/services/api/production";
 import { saveCanvasProject } from "@/services/api/canvas-tasks";
+import { uploadAccountStorageFile } from "@/services/api/storage";
 import { resolveImageUrl } from "@/services/image-storage";
 import { resolveMediaUrl } from "@/services/file-storage";
 import { readImageMeta } from "@/lib/image-utils";
@@ -16,7 +17,8 @@ import { assertProductionCanvasSaved, buildProductionShotCanvas, productionShotT
 import { CanvasNodeType, type CanvasNodeData, type InsertAssetPayload } from "../../../types";
 import { NODE_DEFAULT_SIZE } from "../../../constants";
 import { fitNodeSize } from "../../../utils/canvas-node-size";
-import { buildProductionCandidate } from "../../../utils/production-candidates";
+import { archiveProductionCandidates, buildProductionCandidate, isProductionCandidateValid } from "../../../utils/production-candidates";
+import { readProductionDeliveryMedia } from "./production-delivery-media";
 import { appendProductionBreakdown, type ProductionBreakdownDraft } from "../../../utils/production-breakdown";
 import { bindImportedProduction } from "../../../utils/canvas-transfer";
 import { projectDefaultModelWarnings } from "../../../utils/workspace-settings";
@@ -110,7 +112,7 @@ export function useProduction(workspaceId: string) {
         try {
             const next = update(currentDocument.current);
             if (next.episodes.length > 100 || next.scenes.length > 500 || next.shots.length > 500 || next.assets.length > 200) throw new Error("每份制作计划最多 100 集、500 个场次、500 个镜头和 200 个资产。");
-            apply(next, true); setError("");
+            apply(next, true); setError(""); setNotice("");
             return true;
         } catch (failure) { setError(failure instanceof Error ? failure.message : "计划更新失败，已有内容已保留"); return false; }
     };
@@ -303,6 +305,40 @@ export function useProduction(workspaceId: string) {
         setNotice("候选已保存。副本保留相同素材文件，后续重生成不会覆盖这个候选。");
         return true;
     });
+    const archiveCandidate = (shotId: string, candidateId: string) => run(async () => {
+        const value = currentDocument.current;
+        const candidate = value?.shots.find((shot) => shot.id === shotId)?.candidates.find((item) => item.id === candidateId);
+        if (!value || !candidate) throw new Error("候选已不存在，请重新选择");
+        if (/^server:[^:/\\]+$/.test(candidate.storageKey)) { await saveDocument(value); return true; }
+        const before = workspaceCanvases(useCanvasStore.getState().projects, workspaceId);
+        if (!isProductionCandidateValid(candidate, before)) throw new Error("候选副本已变化，请重新保存候选");
+        if (!candidate.storageKey) throw new Error("外链候选请先将原文件导入画布，再保存为候选并转入账号");
+        setNotice("正在将候选文件转入账号，保留原本地文件；相同文件的有效候选共用一次上传。");
+        const blob = await readProductionDeliveryMedia(candidate, 256 * 1024 * 1024, new AbortController().signal, assertSession);
+        if (!blob.type.startsWith(`${candidate.kind}/`)) throw new Error("候选文件类型不正确，请检查原文件");
+        const extension = ({ "image/jpeg": "jpg", "image/svg+xml": "svg", "video/quicktime": "mov" } as Record<string, string>)[blob.type] || blob.type.split("/")[1].split(";")[0];
+        const uploaded = await uploadAccountStorageFile(token, blob, `${candidate.title.replace(/[\\/:*?"<>|]/g, "_")}.${extension}`);
+        assertSession();
+        const built = archiveProductionCandidates(value, candidate, before, uploaded);
+        await cache({ document: built.document, dirty: true });
+        try {
+            assertSession();
+            const latest = workspaceCanvases(useCanvasStore.getState().projects, workspaceId);
+            for (const canvas of built.canvases) {
+                const current = latest.find((item) => item.id === canvas.id);
+                if (!current) throw new Error("候选画布已不存在，已上传文件保留在账号空间");
+                assertProductionCanvasSaved(before.find((item) => item.id === canvas.id)!, current);
+            }
+        } catch (failure) {
+            await cache({ document: value, dirty: true });
+            throw failure;
+        }
+        apply(built.document, true);
+        for (const canvas of built.canvases) useCanvasStore.getState().updateProject(canvas.id, { nodes: canvas.nodes });
+        await saveDocument(built.document);
+        setNotice("候选已转入账号并保存计划，可继续提交成片。原本地素材与生成节点保留。");
+        return true;
+    });
     const syncShotText = (shotId: string, previous: string, replacement: string) => run(async () => {
         const value = currentDocument.current;
         const shot = value?.shots.find((item) => item.id === shotId);
@@ -345,5 +381,5 @@ export function useProduction(workspaceId: string) {
         currentDocument.current = null; setDocument(null); setDirty(false);
         return true;
     });
-    return { document: documentScope.current === scope && document?.workspaceId === workspaceId ? document : null, dirty, loading, busy, error, notice, root, canvases, edit, create, save, applyBreakdown, commitAsset, importAssetReference, placeShot, placeShots, addCandidate, syncShotText, discardDraft, remove, isCurrent: sessionCurrent, retry: () => setReload((value) => value + 1) };
+    return { document: documentScope.current === scope && document?.workspaceId === workspaceId ? document : null, dirty, loading, busy, error, notice, root, canvases, edit, create, save, applyBreakdown, commitAsset, importAssetReference, placeShot, placeShots, addCandidate, archiveCandidate, syncShotText, discardDraft, remove, isCurrent: sessionCurrent, retry: () => setReload((value) => value + 1) };
 }

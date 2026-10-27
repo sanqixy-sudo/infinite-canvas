@@ -2,7 +2,7 @@ import axios from "axios";
 import { useUserStore } from "@/stores/use-user-store";
 
 export class ApiError extends Error {
-    constructor(message: string, public status: number) { super(message); this.name = "ApiError"; }
+    constructor(message: string, public status: number, public applicationCode?: number) { super(message); this.name = "ApiError"; }
 }
 
 export type ApiParams = Record<string, string | string[] | number | number[] | undefined>;
@@ -92,7 +92,8 @@ async function apiRequest<T>(config: { url: string; method: "GET" | "POST" | "PU
 
     const payload = result as ApiResponse<T>;
     if (response.status < 200 || response.status >= 300 || payload.code !== 0) {
-        throw new ApiError(payload.msg || "请求失败", response.status);
+        const applicationCode = Number.isInteger(payload.code) && typeof payload.msg === "string" && payload.data === null ? payload.code : undefined;
+        throw new ApiError(payload.msg || "请求失败", response.status, applicationCode);
     }
 
     return payload.data;

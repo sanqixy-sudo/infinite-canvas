@@ -1,14 +1,76 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ProductionCandidate, ProductionShot } from "../lib/production-types";
+import type { ProductionCandidate, ProductionDocument, ProductionShot } from "../lib/production-types";
 import type { CanvasProject } from "../stores/use-canvas-store";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
-import { buildProductionCandidate, getProductionShotState, isProductionCandidateValid } from "./production-candidates";
+import { archiveProductionCandidates, buildProductionCandidate, getProductionShotState, isProductionCandidateValid } from "./production-candidates";
 
 const shot = (): ProductionShot => ({ id: "shot", episodeId: "episode", sceneId: "", order: 0, title: "雨夜", description: "", dialogue: "", camera: "", seconds: 5, assetIds: [], canvasId: "canvas", textNodeId: "text", imageNodeId: "image", videoNodeId: "video", status: "ready", candidates: [], selectedImageCandidateId: "", selectedVideoCandidateId: "" });
 const node = (id: string, type = CanvasNodeType.Video): CanvasNodeData => ({ id, type, title: id, position: { x: 100, y: 200 }, width: 270, height: 480, metadata: { content: `https://example.test/${id}`, storageKey: `media/${id}`, status: "success", durationMs: 5000 } });
 const canvas = (nodes: CanvasNodeData[]): CanvasProject => ({ id: "canvas", title: "画布", createdAt: "now", updatedAt: "now", nodes, connections: [], chatSessions: [], activeChatId: null, agentConfig: null, autoTitlePending: false, backgroundMode: "lines", showImageInfo: false, viewport: { x: 0, y: 0, k: 1 }, sidePanel: { open: true, width: 280 }, agentPanel: { open: false, width: 464 } });
 const candidate = (source: CanvasNodeData): ProductionCandidate => ({ id: `candidate-${source.id}`, title: source.title, kind: source.type === CanvasNodeType.Image ? "image" : "video", canvasId: "canvas", nodeId: source.id, storageKey: source.metadata?.storageKey || "", content: source.metadata?.storageKey ? "" : source.metadata?.content || "" });
+const production = (shots: ProductionShot[]): ProductionDocument => ({ id: "production", workspaceId: "canvas", title: "短剧", synopsis: "", styleGuide: "", revision: 3, createdAt: "now", updatedAt: "now", episodes: [{ id: "episode", title: "第一集", script: "", order: 0 }], scenes: [], assets: [], shots });
+const uploaded = { storageKey: "server:account-file", url: "https://example.test/account-file", bytes: 1024, mimeType: "video/mp4" };
+
+test("一次上传结果供跨镜头和跨画布的同文件候选共用，保留采用关系、尺寸和时长", () => {
+    const source = node("source"), first = node("first-copy"), second = node("second-copy");
+    for (const item of [source, first, second]) item.metadata!.storageKey = "video:local-file";
+    const firstCandidate = candidate(first), secondCandidate = { ...candidate(second), canvasId: "other" };
+    const document = production([
+        { ...shot(), candidates: [firstCandidate], selectedVideoCandidateId: firstCandidate.id },
+        { ...shot(), id: "second-shot", order: 1, canvasId: "other", candidates: [secondCandidate], selectedVideoCandidateId: secondCandidate.id },
+    ]);
+    const canvases = [canvas([source, first]), { ...canvas([second]), id: "other", workspaceId: "canvas" }, { ...canvas([node("unrelated")]), id: "unrelated" }];
+    const snapshot = structuredClone({ document, canvases, uploaded });
+    const result = archiveProductionCandidates(document, firstCandidate, canvases, uploaded);
+    assert.deepEqual(result.canvases.map((item) => item.id), ["canvas", "other"]);
+    for (const [index, nextShot] of result.document.shots.entries()) {
+        const previous = document.shots[index], next = nextShot.candidates[0];
+        assert.deepEqual(next, { ...previous.candidates[0], storageKey: uploaded.storageKey, content: "" });
+        assert.equal(nextShot.selectedVideoCandidateId, previous.selectedVideoCandidateId);
+        assert.equal(nextShot.seconds, previous.seconds);
+        assert.ok(isProductionCandidateValid(next, result.canvases));
+        const previousNode = index === 0 ? first : second;
+        const savedNode = result.canvases[index].nodes.find((item) => item.id === next.nodeId)!;
+        assert.deepEqual(savedNode, { ...previousNode, metadata: { ...previousNode.metadata, storageKey: uploaded.storageKey, content: uploaded.url, bytes: uploaded.bytes, mimeType: uploaded.mimeType } });
+    }
+    assert.equal(result.canvases[0].nodes[0], source, "原生成节点继续指向本地文件");
+    assert.equal(result.canvases[0].nodes[0].metadata?.storageKey, "video:local-file");
+    assert.deepEqual({ document, canvases, uploaded }, snapshot, "归档不得修改原计划、原节点或上传结果");
+});
+
+test("失效候选、生成中的副本、不同类型及不同文件不跟随归档", () => {
+    const valid = node("valid"), replaced = node("replaced"), running = node("running"), image = node("image", CanvasNodeType.Image), unrelated = node("unrelated");
+    for (const item of [valid, replaced, running, image]) item.metadata!.storageKey = "video:local-file";
+    const candidates = [valid, replaced, running, image, unrelated].map(candidate);
+    replaced.metadata!.storageKey = "video:replacement";
+    running.metadata!.status = "loading";
+    const document = production([{ ...shot(), candidates, selectedVideoCandidateId: candidates[1].id }]);
+    const project = canvas([valid, replaced, running, image, unrelated]);
+    const result = archiveProductionCandidates(document, candidates[0], [project], uploaded);
+    assert.equal(result.document.shots[0].candidates[0].storageKey, uploaded.storageKey);
+    for (let index = 1; index < candidates.length; index++) {
+        assert.equal(result.document.shots[0].candidates[index], candidates[index]);
+        assert.equal(result.canvases[0].nodes[index], project.nodes[index]);
+    }
+    assert.equal(result.document.shots[0].selectedVideoCandidateId, candidates[1].id, "不把失效采用版本悄悄替换为其他候选");
+    assert.equal(isProductionCandidateValid(result.document.shots[0].candidates[1], result.canvases), false);
+});
+
+test("非账号上传结果或失效来源拒绝归档，已有计划和画布不变", () => {
+    const source = node("source"), saved = candidate(source), project = canvas([source]);
+    const document = production([{ ...shot(), candidates: [saved] }]);
+    const snapshot = structuredClone({ document, project });
+    for (const storageKey of ["", "video:local-file", "server:", "server:file:extra", "server:file/path", "server:file\\path"]) {
+        assert.throws(() => archiveProductionCandidates(document, saved, [project], { ...uploaded, storageKey }), /未保存到账号/u);
+    }
+    for (const invalid of [canvas([]), canvas([{ ...source, metadata: { ...source.metadata, storageKey: "replaced" } }]), canvas([{ ...source, metadata: { ...source.metadata, status: "loading" } }])]) {
+        assert.throws(() => archiveProductionCandidates(document, saved, [invalid], uploaded), /候选文件已变化/u);
+    }
+    const remote = { ...source, metadata: { ...source.metadata, storageKey: "" } };
+    assert.throws(() => archiveProductionCandidates(document, candidate(remote), [canvas([remote])], uploaded), /候选文件已变化/u);
+    assert.deepEqual({ document, project }, snapshot);
+});
 
 test("候选只复制当前结果，保留文件与尺寸，清掉批次、引用、任务和费用", () => {
     const source = node("image", CanvasNodeType.Image), child = node("child", CanvasNodeType.Image);
