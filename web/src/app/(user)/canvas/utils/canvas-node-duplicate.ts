@@ -8,7 +8,7 @@ export function clearCanvasExecutionMetadata(metadata: CanvasNodeMetadata | unde
     const next = structuredClone(metadata);
     const executionFields = [
         "clientTaskId", "taskBackend", "imageTaskId", "imageTaskResultId", "audioTaskId", "audioTaskResultId",
-        "videoTaskId", "teamApprovalId", "videoTaskStatus", "videoTaskVideoId", "videoTaskTranslation", "billingStatus", "tokenMode",
+        "videoTaskId", "teamApprovalId", "videoTaskStatus", "videoTaskPollingPaused", "videoTaskVideoId", "videoTaskTranslation", "billingStatus", "tokenMode",
         "actualTokens", "actualInputTokens", "actualOutputTokens", "reservedCredits", "settledCredits",
         "startedAt", "progress", "errorDetails", "accountSaveError",
     ] as const satisfies readonly (keyof CanvasNodeMetadata)[];

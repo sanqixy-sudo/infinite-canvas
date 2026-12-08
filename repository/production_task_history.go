@@ -205,8 +205,24 @@ func MarkInterruptedProductionTasks(stamp string) error {
 	db, err := DB(); if err != nil { return err }
 	return db.Transaction(func(tx *gorm.DB) error {
 		var audios []model.CanvasAudioTask
-		if err:=tx.Where("id LIKE ? AND (workflow_ref = '' OR workflow_ref IS NULL) AND status IN ?","production_voice_%",[]string{"queued","processing","running","in_progress"}).Find(&audios).Error;err!=nil{return err}
-		for _,task:=range audios{if !strings.HasPrefix(task.ID,"production_voice_"){continue};if err:=tx.Model(&task).Updates(map[string]any{"status":"unknown","updated_at":stamp}).Error;err!=nil{return err};task.Status,task.UpdatedAt="unknown",stamp;if err:=captureProductionTask(tx,&task,false);err!=nil{return err}}
+		activeStatuses := []string{"queued", "processing", "running", "in_progress"}
+		if err := tx.Where("(workflow_ref = '' OR workflow_ref IS NULL) AND status IN ?", activeStatuses).Find(&audios).Error; err != nil {
+			return err
+		}
+		for _, task := range audios {
+			update := tx.Model(&task).Where("status IN ?", activeStatuses).
+				Updates(map[string]any{"status": "unknown", "updated_at": stamp})
+			if update.Error != nil {
+				return update.Error
+			}
+			if update.RowsAffected == 0 {
+				continue
+			}
+			task.Status, task.UpdatedAt = "unknown", stamp
+			if err := captureProductionTask(tx, &task, false); err != nil {
+				return err
+			}
+		}
 		var images []model.CanvasImageTask
 		if err := tx.Where("(workflow_ref = '' OR workflow_ref IS NULL) AND status IN ?", []string{"queued", "processing", "running", "in_progress"}).Find(&images).Error; err != nil { return err }
 		for _, task := range images {

@@ -226,6 +226,7 @@ func renderClipArgs(input, output string, clip productionRenderClip, hasAudio bo
 	if clip.Kind == "image" {
 		args = append(args, "-f", "image2", "-loop", "1", "-framerate", "24")
 	}
+	if clip.Kind == "video" && clip.SourceStartSeconds > 0 { args = append(args, "-ss", strconv.FormatFloat(clip.SourceStartSeconds, 'f', 6, 64)) }
 	args = append(args, "-i", input)
 	if !hasAudio {
 		args = append(args, "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000")
@@ -344,7 +345,7 @@ func executeProductionRender(ctx context.Context, job model.ProductionRenderJob)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if clip.Seconds < 1 || clip.Seconds > 60 || clip.Kind != "image" && clip.Kind != "video" {
+		if math.IsNaN(clip.SourceStartSeconds) || math.IsInf(clip.SourceStartSeconds, 0) || clip.SourceStartSeconds < 0 || clip.SourceStartSeconds > 3600 || clip.Seconds < 1 || clip.Seconds > 60 || clip.Kind != "image" && clip.Kind != "video" {
 			return productionError("镜头快照参数无效，请重新提交")
 		}
 		input, err := getInput(clip.StorageKey)
@@ -374,7 +375,7 @@ func executeProductionRender(ctx context.Context, job model.ProductionRenderJob)
 		if !hasVideo {
 			return productionError(clip.Title + "：素材不包含可用画面")
 		}
-		if clip.Kind == "video" && (math.IsNaN(duration) || math.IsInf(duration, 0) || duration+0.045 < float64(clip.Seconds)) {
+		if clip.Kind == "video" && (math.IsNaN(duration) || math.IsInf(duration, 0) || duration+0.045 < clip.SourceStartSeconds+float64(clip.Seconds)) {
 			return productionError(clip.Title + "：原视频短于计划时长或时长未知，请缩短镜头计划或更换采用视频后重新提交")
 		}
 		output := filepath.Join(directory, fmt.Sprintf("clip-%03d.mp4", index))

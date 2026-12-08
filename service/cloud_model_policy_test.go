@@ -41,9 +41,8 @@ func TestAutoDLMetadataUsesSavedSystemChannel(t *testing.T) {
 		return
 	}
 	config.Cfg = config.Config{StorageDriver: "sqlite", DatabaseDSN: ":memory:"}
-	allowed := true
 	channel := model.ModelChannel{ID: "platform", Protocol: "autodl", BaseURL: "https://platform.invalid", APIKey: "platform-secret", Models: []string{"indextts2-v1", "private-model"}, Enabled: true, Weight: 1}
-	settings := model.Settings{Private: model.PrivateSetting{Channels: []model.ModelChannel{channel}}, Public: model.PublicSetting{ModelChannel: model.PublicModelChannelSetting{AllowUserRemoteChannel: &allowed, AvailableModels: []string{"indextts2-v1"}}}}
+	settings := model.Settings{Private: model.PrivateSetting{Channels: []model.ModelChannel{channel},ModelAccess:model.ModelAccessSetting{Enabled:true,Models:[]model.PublishedModel{{ID:"published-audio",ChannelID:channel.ID,UpstreamModel:"indextts2-v1",Kind:"audio",APIMode:"speech",Enabled:true}}}}}
 	if _, err := repository.SaveSettings(settings, "fixture"); err != nil {
 		t.Fatal(err)
 	}
@@ -54,15 +53,15 @@ func TestAutoDLMetadataUsesSavedSystemChannel(t *testing.T) {
 	} {
 		autoDLMetadataCache.items[key] = autoDLMetadataEntry{data: json.RawMessage(value), expires: time.Now().Add(time.Minute)}
 	}
-	result, err := CurrentUserAutoDLWorkflows(ctx, channel.ID, "indextts2-v1")
-	if workflow, ok := result.(AutoDLWorkflow); err != nil || !ok || workflow.UUID != "indextts2-v1" || workflow.Kind != "audio" {
+	result, err := CurrentUserAutoDLWorkflows(ctx, channel.ID, "published-audio")
+	if workflow, ok := result.(AutoDLWorkflow); err != nil || !ok || workflow.UUID != "published-audio" || workflow.Kind != "audio" {
 		t.Fatalf("platform workflow detail unavailable: %v", err)
 	}
 	result, err = CurrentUserAutoDLWorkflows(ctx, channel.ID, "")
-	if workflows, ok := result.([]AutoDLWorkflow); err != nil || !ok || len(workflows) != 1 || workflows[0].UUID != "indextts2-v1" {
+	if workflows, ok := result.([]AutoDLWorkflow); err != nil || !ok || len(workflows) != 1 || workflows[0].UUID != "published-audio" {
 		t.Fatalf("platform workflow list not filtered: %v", err)
 	}
-	for _, item := range [][2]string{{"missing", "indextts2-v1"}, {"platform", "private-model"}} {
+	for _, item := range [][2]string{{"missing", "published-audio"}, {"platform", "private-model"}, {"platform", "indextts2-v1"}} {
 		if _, err := CurrentUserAutoDLWorkflows(ctx, item[0], item[1]); err == nil {
 			t.Fatalf("unconfigured or unpublished workflow was accepted: %v", item)
 		}

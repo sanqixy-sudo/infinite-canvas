@@ -1,7 +1,7 @@
 import { nanoid } from "nanoid";
 import { dequal } from "dequal";
 import type { AiConfig } from "@/stores/use-config-store";
-import { gatewayCountError, gatewayModel, gatewayParameters, withFixedGatewayVideoSize, type GatewayInput } from "@/lib/model-gateway";
+import { gatewayInputError, gatewayModel, gatewayParameters, withFixedGatewayVideoSize, type GatewayInput } from "@/lib/model-gateway";
 import type { CanvasProject } from "../stores/use-canvas-store";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { productionAssetLabels, type ProductionDocument, type ProductionShot } from "../lib/production-types";
@@ -63,8 +63,8 @@ export function buildProductionShotCanvas(document: ProductionDocument, shot: Pr
     const video = nodes[2].metadata!;
     const videoConfig = withFixedGatewayVideoSize({ ...config, model: video.model || config.videoModel || config.model, activeChannelId: video.channelId || config.videoChannelId, videoChannelId: video.channelId || config.videoChannelId, size: config.videoSize, videoSeconds: String(shot.seconds) });
     const model = gatewayModel(videoConfig);
-    const countError = model && gatewayCountError(model, videoInputs, gatewayParameters(videoConfig));
-    if (countError) throw new Error(`镜头“${shot.title}”未放入画布：${countError}（含新建分镜图 1 张）。请减少资产参考，或调整项目默认视频模型。`);
+    const inputError = model && gatewayInputError(model, videoInputs.map(({ kind }) => ({ kind, role: `reference_${kind}` as GatewayInput["role"] })), { ...gatewayParameters(videoConfig), duration: shot.seconds });
+    if (inputError) throw new Error(`镜头“${shot.title}”未放入画布：${inputError}（含新建分镜图 1 张）。请调整镜头计划时长、资产参考或项目默认视频模型。`);
     return {
         nodes: [...canvas.nodes, ...nodes], connections: [...canvas.connections, ...connections],
         shot: { ...shot, canvasId: canvas.id, textNodeId, imageNodeId, videoNodeId },

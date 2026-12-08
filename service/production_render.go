@@ -24,6 +24,7 @@ type ProductionRenderInput struct {
 }
 
 type productionRenderClip struct {
+	SourceStartSeconds float64 `json:"sourceStartSeconds,omitempty"`
 	ShotID string `json:"shotId"`
 	Title string `json:"title"`
 	Seconds int `json:"seconds"`
@@ -97,7 +98,7 @@ func CreateCurrentUserProductionRender(ctx context.Context,input ProductionRende
 		fileID,err:=productionRenderFileID(chosen.StorageKey);if err!=nil{return job,err}
 		if old:=expected[fileID];old!=""&&old!=kind{return job,productionError("同一文件不能同时作为图片和视频")};expected[fileID]=kind
 		storageIDs=append(storageIDs,fileID);canvasIDs=append(canvasIDs,chosen.CanvasID)
-		snapshot.Clips=append(snapshot.Clips,productionRenderClip{ShotID:shot.ID,Title:shot.Title,Seconds:shot.Seconds,Kind:kind,StorageKey:chosen.StorageKey})
+		snapshot.Clips=append(snapshot.Clips,productionRenderClip{ShotID:shot.ID,Title:shot.Title,Seconds:shot.Seconds,SourceStartSeconds:shot.SourceStartSeconds,Kind:kind,StorageKey:chosen.StorageKey})
 		validation.Shots=append(validation.Shots,model.ProductionShot{Candidates:[]model.ProductionCandidate{*chosen}});seconds+=shot.Seconds
 	}
 	if len(snapshot.Clips)==0||len(snapshot.Clips)>60||seconds>300{return job,productionError("单次成片支持 1～60 个镜头，总计划时长最多 300 秒")}

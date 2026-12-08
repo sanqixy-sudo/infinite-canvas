@@ -10,7 +10,7 @@ func taskCenterQuery(db *gorm.DB, userID string, q model.Query, status string) *
 	query := db.Table(`(?) AS tasks`, db.Raw(`
 SELECT id, 'image' AS kind, '' AS title, model, status, progress, source, source_id AS canvas_id, node_id,
 '' AS workspace_id, '' AS episode_id, CASE WHEN workflow_ref <> '' THEN 1 ELSE 0 END AS workflow,
-0 AS gateway, 0 AS archived, error, 'unknown' AS billing_status, NULL AS reserved_credits, NULL AS settled_credits, created_at, updated_at
+0 AS gateway, 0 AS archived, error, 'unknown' AS billing_status, CAST(NULL AS DECIMAL(20,2)) AS reserved_credits, CAST(NULL AS DECIMAL(20,2)) AS settled_credits, created_at, updated_at
 FROM canvas_image_tasks WHERE user_id = ?
 UNION ALL
 SELECT id, 'audio', '', model, status, progress, source, source_id, node_id, '', '',

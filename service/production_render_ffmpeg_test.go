@@ -77,3 +77,15 @@ func TestProductionRenderFFmpegIntegration(t *testing.T) {
 	for _, frame := range [][]byte{before, during, after} { if len(frame) != 720*200 { t.Fatalf("subtitle frame decode incomplete: %d", len(frame)) } }
 	if bright(before) > 20 || bright(after) > 20 || bright(during) < 100 { t.Fatalf("subtitle burn timing/pixels wrong: before=%d during=%d after=%d", bright(before), bright(during), bright(after)) }
 }
+
+func TestProductionRenderFFmpegSourceTrim(t *testing.T) {
+    for _, program := range []string{"ffmpeg", "ffprobe"} { if _,err:=exec.LookPath(program);err!=nil {t.Skipf("%s unavailable",program)} }
+    ctx,cancel:=context.WithTimeout(context.Background(),45*time.Second);defer cancel()
+    dir:=t.TempDir()
+    run:=func(args ...string) []byte {t.Helper(); cmd:=exec.CommandContext(ctx,"ffmpeg",args...);cmd.Dir=dir;var stderr strings.Builder;cmd.Stderr=&stderr;data,err:=cmd.Output();if err!=nil {t.Fatalf("ffmpeg: %v / %s",err,stderr.String())};return data}
+    run("-hide_banner","-loglevel","error","-nostdin","-y","-f","lavfi","-i","color=c=red:s=90x160:r=24:d=2","-f","lavfi","-i","color=c=blue:s=90x160:r=24:d=2","-filter_complex","[0:v][1:v]concat=n=2:v=1:a=0[v]","-map","[v]","-c:v","libx264","source.mp4")
+    run(renderClipArgs("source.mp4","trimmed.mp4",productionRenderClip{Kind:"video",Seconds:1,SourceStartSeconds:2.25},false)...)
+    if err:=verifyRenderedFile(ctx,filepath.Join(dir,"trimmed.mp4"),1);err!=nil {t.Fatal(err)}
+    pixel:=run("-v","error","-ss","0.2","-i","trimmed.mp4","-frames:v","1","-vf","crop=2:2:360:640,format=rgb24","-f","rawvideo","pipe:1")
+    if len(pixel)!=12 || pixel[2]<180 || pixel[0]>80 {t.Fatalf("trim did not start in blue second segment: %v",pixel)}
+}

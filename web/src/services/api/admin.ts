@@ -202,6 +202,7 @@ export type AdminPublicModelChannelSettings = {
     defaultImageModel: string;
     defaultVideoModel: string;
     defaultTextModel: string;
+    defaultAudioModel?: string;
     systemPrompt: string;
     systemPrompts: {
         image: string;
@@ -230,6 +231,11 @@ export type AdminModelCost = {
 };
 
 export type AdminPublicModelChannelInfo = {
+    modelNames?: Record<string, string>;
+    modelUpstreamModels?: Record<string, string>;
+    modelApiModes?: Record<string, string>;
+    modelRequestOptions?: Record<string, import("./model-access").ModelRequestOptions>;
+    modelAccessCapabilities?: Record<string, import("./model-access").ModelCapabilities>;
 	 gatewayModels?: import("@/lib/model-gateway").PublishedGatewayModel[];
 	parameterTranslationModels?: string[];
     id: string;

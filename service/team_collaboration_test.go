@@ -24,8 +24,10 @@ func collaborativeTestDoc() model.ProductionDocument {
 func TestTeamPlanPrivateFieldsPreservedAndNotPublished(t *testing.T){
 	doc:=collaborativeTestDoc();public:=publicTeamPlan(&doc);raw,_:=json.Marshal(public)
 	for _,secret:=range []string{"private-","canvasId","nodeId","candidates","storageKey","workspaceId","delivery"}{if strings.Contains(string(raw),secret){t.Fatalf("private field exposed: %s",raw)}}
+	doc.Episodes[0].Elements=[]model.ProductionScriptElement{{ID:"element",Type:"action",Text:"原元素"}}
 	public.Shots[0].Description="新的画面";public.Episodes[0].Script="新的剧本"
 	if err:=mergeTeamPlan(&doc,public);err!=nil{t.Fatal(err)}
+	if doc.Episodes[0].Elements!=nil || doc.Episodes[0].Script!="新的剧本" {t.Fatal("shared text rewrite was overwritten by stale structured elements")}
 	if doc.Shots[0].CanvasID!="private-canvas"||doc.Shots[0].Candidates[0].StorageKey!="server:private-file"||doc.Assets[0].References[0].NodeID!="private-node"{t.Fatal("shared editing destroyed private bindings")}
 	doc=collaborativeTestDoc();public=publicTeamPlan(&doc);public.Assets=nil;public.Shots[0].AssetIDs=nil;public.Scenes=append(public.Scenes,model.ProductionScene{ID:"a",EpisodeID:"ep",Title:"reuse asset ID"})
 	if err:=mergeTeamPlan(&doc,public);err==nil{t.Fatal("existing asset deleted by reusing ID as scene")}

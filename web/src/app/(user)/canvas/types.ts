@@ -99,6 +99,7 @@ export type CanvasNodeMetadata = {
     videoTaskId?: string;
     teamApprovalId?: string;
     videoTaskStatus?: string;
+    videoTaskPollingPaused?: boolean;
     videoTaskVideoId?: string;
     videoTaskTranslation?: import("@/services/api/video").VideoResponse["translationSnapshot"];
     billingStatus?: string;

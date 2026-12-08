@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -22,6 +24,7 @@ import (
 const localStorageProviderID = "storage-local"
 
 var ErrStorageAccessDenied = errors.New("无权访问该文件")
+var storageProviderLocationsMu sync.Mutex
 
 type StorageObjectDetails struct {
 	model.StorageObject
@@ -66,8 +69,45 @@ func protectStoredProviderLocations(saved, incoming model.PrivateStorageSetting)
 		if count > 0 {
 			return safeMessageError{message: "该存储仍有文件引用，请保留原配置；可停用新上传，但不能删除配置或修改地址和存储桶"}
 		}
+		referenced, err := gatewayMediaProviderReferenced(old)
+		if err != nil {
+			return err
+		}
+		if referenced {
+			return safeMessageError{message: "该存储仍有临时参考素材，请保留原配置以便过期回收；可停用新上传，但不能删除配置或修改地址和存储桶"}
+		}
 	}
 	return nil
+}
+
+func gatewayMediaProviderReferenced(provider model.StorageProvider) (bool, error) {
+	entries, err := os.ReadDir(gatewayMediaDir())
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".r2.json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(gatewayMediaDir(), entry.Name()))
+		if errors.Is(err, os.ErrNotExist) {
+			continue // A concurrent cleanup may have removed this reference.
+		}
+		if err != nil {
+			return false, err
+		}
+		var object gatewayMediaObject
+		if json.Unmarshal(data, &object) != nil || object.ProviderID == "" || object.Endpoint == "" || object.Bucket == "" || object.Key == "" {
+			return false, safeMessageError{message: "临时参考素材索引无法核对，请先修复存储目录后再移除配置"}
+		}
+		if object.ProviderID == provider.ID && object.Endpoint == provider.Endpoint && object.Bucket == provider.Bucket {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func storageObjectOwnedBy(ctx context.Context, object model.StorageObject) bool {

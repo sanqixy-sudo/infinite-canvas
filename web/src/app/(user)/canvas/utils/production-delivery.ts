@@ -81,7 +81,7 @@ export async function buildProductionDelivery(document: ProductionDocument, epis
             }
             media.push({ candidateId: candidate.id, title: candidate.title, ...entry });
         }
-        shots.push({ id: row.shot.id, order: row.index + 1, title: row.shot.title, scene: document.scenes.find((scene) => scene.id === row.shot.sceneId)?.title || "", plannedStartSeconds: row.startSeconds, plannedDurationSeconds: row.shot.seconds, description: row.shot.description, dialogue: row.shot.dialogue, camera: row.shot.camera, primaryKind: row.primary!.kind, media });
+        shots.push({ id: row.shot.id, order: row.index + 1, title: row.shot.title, scene: document.scenes.find((scene) => scene.id === row.shot.sceneId)?.title || "", plannedStartSeconds: row.startSeconds, plannedDurationSeconds: row.shot.seconds, sourceStartSeconds: row.primary?.kind === "video" ? row.shot.sourceStartSeconds || 0 : 0, description: row.shot.description, dialogue: row.shot.dialogue, camera: row.shot.camera, primaryKind: row.primary!.kind, media });
     }
     const audioTracks = [];
     for (const track of tracks) {

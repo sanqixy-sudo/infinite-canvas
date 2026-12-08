@@ -49,7 +49,7 @@ func RetryCurrentUserProductionTask(ctx context.Context, input ProductionRetryIn
 	req.RequestID = input.RequestID
 	// Use the current capability revision; the current model must still accept every old parameter.
 	settings, err := repository.GetSettings(); if err != nil { return nil, err }
-	for _, def := range settings.Private.Gateway.Catalog { if def.ID == req.Model { req.Revision = def.Revision } }
+	cfg,_,_,err:=modelAccessVideoConfig(settings,req.Model);if err!=nil{return nil,err};req.Revision=cfg.Catalog[0].Revision
 	if input.QuoteID == "" {
 		quote, err := QuoteGatewayTask(ctx, req); if err != nil { return nil, err }
 		quote["requestId"], quote["model"], quote["recordId"], quote["attempt"] = input.RequestID, req.Model, record.RecordID, record.Attempt + 1

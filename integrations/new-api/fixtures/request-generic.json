@@ -1,0 +1,11 @@
+{
+  "model": "doubao-seedance-2-0-fast-260128",
+  "prompt": "雨后的城市街道，镜头平稳向前移动。",
+  "parameters": { "resolution": "720p", "ratio": "9:16", "duration": 5, "generateAudio": true, "watermark": false },
+  "inputs": [
+    { "kind": "image", "url": "https://media.example.com/reference.png", "role": "reference" },
+    { "kind": "video", "url": "https://media.example.com/reference.mp4", "role": "reference_video" },
+    { "kind": "audio", "url": "https://media.example.com/reference.wav", "role": "reference_audio" }
+  ],
+  "billing_mode": "total_tokens"
+}

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { gatewayCountError, gatewayInputError, gatewayVariants, resolveGatewayVariant, type PublishedGatewayModel } from "./model-gateway";
+import { gatewayCountError, gatewayInputError, gatewayModel, gatewayParameters, gatewayResolution, gatewaySupportsAudio, gatewayVariants, resolveGatewayVariant, withFixedGatewayVideoSize, type PublishedGatewayModel } from "./model-gateway";
+import { defaultConfig, type AiConfig } from "@/stores/use-config-store";
 import { gatewayQuoteMatches, requestCreditCost, type TokenQuote } from "@/constant/credits";
 
 const caps = { resolutions: ["720p"], ratios: ["9:16"], minDuration: 4, maxDuration: 15, maxImages: 9, maxVideos: 1, maxAudios: 3, maxTotal: 0, firstFrame: false, lastFrame: false, audioOnly: false };
@@ -35,4 +36,74 @@ test("参考场景和音频条件可单独决定规格", () => {
     assert.throws(() => resolveGatewayVariant(conditional, parameters, []));
     assert.equal(resolveGatewayVariant(conditional, { ...parameters, generateAudio: false }, [])?.id, "portrait");
     assert.equal(resolveGatewayVariant(conditional, parameters, [{ kind: "video" }])?.id, "video");
+});
+
+test("秒和次报价接受折扣换算浮点误差，但不放过实际改价", () => {
+    for (const unit of ["second", "call"] as const) {
+        const source = unit === "call" ? "successful_task" as const : "request_duration" as const;
+        const rate = 0.1 * 0.1;
+        const definition: PublishedGatewayModel = { ...model, variants: [], pricing: { ...pricing, unit, quantitySource: source }, sale: { ...sale, unit, tiers: sale.tiers.map((tier) => ({ ...tier, withoutVideoCredits: rate, withVideoCredits: rate })) } };
+        const units = unit === "call" ? 1 : parameters.duration;
+        const quote: TokenQuote = { unit, quantitySource: source, reserveUnits: units, unitPriceCredits: 0.01, reserveCredits: units / 100, tokenMode: "", reserveTokens: 0, reserveInputTokens: 0, reserveOutputTokens: 0, unitPriceCreditsPerMillion: 0.01, inputPriceCreditsPerMillion: 0, outputPriceCreditsPerMillion: 0 };
+        assert.equal(gatewayQuoteMatches(quote, definition, parameters, undefined, false), true);
+        assert.equal(gatewayQuoteMatches({ ...quote, unitPriceCredits: 0.011 }, definition, parameters, undefined, false), false);
+    }
+});
+
+function directConfig(capabilities: PublishedGatewayModel["capabilities"]): AiConfig {
+    const definition = { ...model, id: "my-custom-video", variants: [], capabilities };
+    return { ...defaultConfig, channelMode: "remote", model: definition.id, videoModel: definition.id, activeChannelId: "model-gateway", videoChannelId: "model-gateway", publicChannels: [{ id: "model-gateway", protocol: "gateway", enabled: true, models: [definition.id], gatewayModels: [definition] }], size: "1:1", vquality: "480", videoSeconds: "30", videoGenerateAudio: "true", videoWatermark: "true" };
+}
+
+test("混合New渠道按模型定义识别视频，不把文字模型当成视频", () => {
+    const config = directConfig(caps);
+    config.publicChannels[0].protocol = "new-api";
+    config.publicChannels[0].models!.push("platform-text");
+    assert.equal(gatewayModel(config)?.id, "my-custom-video");
+    assert.equal(gatewayModel({ ...config, model: "platform-text", textModel: "platform-text" }), undefined);
+});
+
+test("自定义名称按配置识别声音与能力，切模型回到合法参数", () => {
+    const config = directConfig({ ...caps, generateAudio: false, watermark: false });
+    const normalized = withFixedGatewayVideoSize(config);
+    assert.deepEqual(gatewayParameters(normalized), { resolution: "720p", ratio: "9:16", duration: 15, generateAudio: false, watermark: false });
+    assert.equal(gatewaySupportsAudio(config), false);
+    assert.equal(gatewaySupportsAudio(directConfig({ ...caps, generateAudio: true })), true);
+    assert.match(gatewayInputError({ ...model, variants: [], capabilities: { ...caps, generateAudio: false } }, [], parameters), /不支持生成声音/);
+    assert.equal(config.size, "1:1");
+    assert.equal(config.videoSeconds, "30");
+});
+
+test("通用视频保留有效选择，分辨率规范化不产生重复后缀", () => {
+    const config = { ...directConfig({ ...caps, ratios: ["16:9", "9:16"], resolutions: ["720p", "1080p"], generateAudio: true }), size: "16:9", vquality: "1080p", videoSeconds: "7", videoGenerateAudio: "false" };
+    const normalized = withFixedGatewayVideoSize(config);
+    assert.equal(normalized.size, "16:9");
+    assert.equal(normalized.vquality, "1080");
+    assert.equal(normalized.videoSeconds, "7");
+    assert.equal(normalized.videoGenerateAudio, "false");
+    assert.equal(gatewayResolution("720P"), "720p");
+    assert.equal(gatewayResolution("1080"), "1080p");
+    assert.equal(gatewayResolution("2k"), "2k");
+});
+
+test("通用模型像素尺寸只精确匹配已配置比例，不借用供应商的近似比例", () => {
+    const config = directConfig({ ...caps, ratios: ["4:5", "5:4", "21:9"] });
+    for (const [size, ratio] of [["720x900", "4:5"], ["900x720", "5:4"], ["2520x1080", "21:9"]]) {
+        const parameters = gatewayParameters({ ...config, size });
+        assert.equal(parameters.ratio, ratio);
+    }
+    assert.equal(gatewayParameters({ ...config, size: "1000x700" }).ratio, "1000x700");
+    assert.match(gatewayInputError({ ...model, variants: [], capabilities: { ...caps, ratios: ["4:5"] } }, [], { ...parameters, ratio: "1000x700" }), /不支持所选画面比例/);
+    assert.equal(gatewayParameters({ ...config, size: "0x900" }).ratio, "0x900");
+    assert.equal(gatewayParameters({ ...config, size: "auto" }).ratio, "adaptive");
+});
+
+test("按次 Mini 301 与 Fast 933 按各类型限制素材，价格不乘视频秒数", () => {
+    for (const [maxImages, maxVideos, maxAudios, minDuration] of [[3, 0, 1, 4], [9, 3, 3, 5]]) {
+        const definition: PublishedGatewayModel = { ...model, id: "public-alias", variants: [], capabilities: { ...caps, maxImages, maxVideos, maxAudios, minDuration }, pricing: { ...pricing, unit: "call", quantitySource: "successful_task" }, sale: { unit: "call", tokenMode: "", reserveTokens: 0, reserveInputTokens: 0, reserveOutputTokens: 0, withoutVideoCreditsPerMillion: 0, withVideoCreditsPerMillion: 0, tiers: [{ resolution: "720p", withoutVideoCreditsPerMillion: 0, withVideoCreditsPerMillion: 0, withoutVideoCredits: 2, withVideoCredits: 2 }] } };
+        const inputs = (["image", "video", "audio"] as const).flatMap((kind, i) => Array.from({ length: [maxImages, maxVideos, maxAudios][i] }, () => ({ kind, role: `reference_${kind}` as const })));
+        assert.equal(gatewayInputError(definition, inputs, parameters), "");
+        for (const kind of ["image", "video", "audio"] as const) assert.notEqual(gatewayCountError(definition, [...inputs, { kind }]), "");
+        for (const seconds of [minDuration, 15]) assert.equal(requestCreditCost({ channelMode: "remote", model: definition.id, modelCosts: [{ model: definition.id, credits: 0, gateway: definition }], seconds, resolution: "720p", ratio: "9:16", hasReferenceVideo: maxVideos > 0 }), 2);
+    }
 });

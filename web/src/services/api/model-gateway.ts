@@ -11,8 +11,8 @@ import { ApiError, apiGet, apiPost, apiPut, apiUpload } from "./request";
 import { requireCloudModelAccess } from "./cloud-model-access";
 import type { CreatedVideoGenerationTask, VideoReferenceInput, VideoResponse, VideoTaskCreateOptions } from "./video";
 
-export type GatewayPolicy = { model: string; enabled: boolean; mode: "multiplier" | "fixed"; multiplier: number; creditsPerYuan: number; withoutVideoCreditsPerMillion: number; withVideoCreditsPerMillion: number; tiers: GatewaySaleTier[]; displayName: string; badge: string; remark: string };
-export type GatewayConfig = { enabled: boolean; baseUrl: string; apiKey: string; hasApiKey: boolean; mediaBaseUrl: string; catalog: GatewayModelDefinition[]; models: GatewayPolicy[] };
+export type GatewayPolicy = { model: string; enabled: boolean; mode: "multiplier" | "fixed"; multiplier: number; creditsPerYuan: number; tiers: GatewaySaleTier[]; displayName: string; badge: string; remark: string };
+export type GatewayConfig = { connectionType?: "new-api" | "gateway"; enabled: boolean; baseUrl: string; apiKey: string; hasApiKey: boolean; mediaBaseUrl: string; catalog: GatewayModelDefinition[]; models: GatewayPolicy[] };
 export type GatewayRequest = { requestId: string; model: string; revision: string; variantId?: string; prompt: string; parameters: GatewayParameters; inputs: GatewayInput[]; source?: string; sourceId?: string; canvasId?: string };
 type GatewayQuote = TokenQuote & { quoteId: string; expiresAt: string };
 
@@ -26,7 +26,7 @@ export async function fetchGatewayTask(id: string) {
     return task;
 }
 
-async function prepareMedia(reference: ReferenceImage | ReferenceVideo | ReferenceAudio, kind: GatewayInput["kind"], token: string, signal?: AbortSignal) {
+async function prepareMedia(reference: ReferenceImage | ReferenceVideo | ReferenceAudio, kind: GatewayInput["kind"], modelId: string, token: string, signal?: AbortSignal) {
     signal?.throwIfAborted();
     const source = kind === "image" ? await resolveImageUrl(reference.storageKey, reference.url || ("dataUrl" in reference ? reference.dataUrl : "")) : await resolveMediaUrl(reference.storageKey, reference.url || "");
     if (!source) throw new Error(`无法读取素材「${reference.name}」，请重新选择`);
@@ -41,6 +41,7 @@ async function prepareMedia(reference: ReferenceImage | ReferenceVideo | Referen
     assertStorageSession(token);
     signal?.throwIfAborted();
     const form = new FormData();
+    form.set("modelId", modelId);
     form.append("file", blob, reference.name || `${kind}-${reference.id}`);
     const result = await apiUpload<{ url: string; expiresAt: string }>("/api/v1/model-gateway/media", form, token);
     assertStorageSession(token);
@@ -79,7 +80,7 @@ export async function createGatewayVideoTask(config: AiConfig, prompt: string, i
     if (error) throw new Error(error);
     if (config.videoElementList.some((item) => item.references.length) || config.videoMultiShot === "true") throw new Error("当前模型不支持元素库或多镜头配置，请清除这些参数后重试");
     const inputs: GatewayInput[] = [];
-    for (const { reference, kind, role } of references) inputs.push({ kind, role, url: await prepareMedia(reference, kind, token, options.signal) });
+    for (const { reference, kind, role } of references) inputs.push({ kind, role, url: await prepareMedia(reference, kind, model.id, token, options.signal) });
     assertStorageSession(token);
     options.signal?.throwIfAborted();
     const variant = resolveGatewayVariant(model, parameters, inputs);

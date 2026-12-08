@@ -1,5 +1,7 @@
 "use client";
 
+import { modelNameForConfig } from "@/lib/model-access";
+
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import dynamic from "next/dynamic";
@@ -38,6 +40,7 @@ import { useThemeStore } from "@/stores/use-theme-store";
 import { cropDataUrl, splitDataUrl, upscaleDataUrl } from "../utils/canvas-image-data";
 import { fitNodeSize, nodeSizeFromRatio } from "../utils/canvas-node-size";
 import { cloneCanvasSelection, collectCanvasSelection, clearCanvasExecutionMetadata } from "../utils/canvas-node-duplicate";
+import { canvasVideoReviewNotice, canvasVideoTaskNeedsReview, canvasVideoTaskShouldPoll } from "../utils/canvas-video-task-state";
 import { CANVAS_CLIPBOARD_TYPE, readCanvasClipboard } from "../utils/canvas-clipboard";
 import { layoutCanvasNodes } from "../utils/canvas-layout";
 import { CanvasLayoutPreview } from "../components/canvas-layout-preview";
@@ -49,7 +52,7 @@ import { App, Button, Dropdown, Modal, Slider } from "antd";
 import { isCogVideoX3Model, modelKey, supportsVideoAudioGeneration, supportsVideoFrameReferences } from "@/lib/video-model-capabilities";
 import { isMimoVoiceCloneModel } from "@/lib/mimo-tts";
 import { isAutoDLConfig } from "@/lib/autodl";
-import { withFixedGatewayVideoSize, gatewayCountError, gatewayInputError, gatewayModel, gatewayParameters, gatewayVariants } from "@/lib/model-gateway";
+import { withFixedGatewayVideoSize, gatewayCountError, gatewayInputError, gatewayModel, gatewayParameters, gatewaySupportsAudio, gatewayVariants } from "@/lib/model-gateway";
 import { isGlmTtsModel } from "@/lib/audio-generation";
 import { isGrok2APITtsConfig } from "@/lib/grok-tts";
 import { isGeminiConfig, isGeminiTtsModel } from "@/lib/gemini";
@@ -490,10 +493,11 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const runningRequestRef = useRef<symbol | null>(null);
     const nodeTaskRunsRef = useRef(new Map<string, CanvasNodeTaskRun>());
     const pollingVideoNodeIdsRef = useRef(new Map<string, AbortController>());
+    const pausedVideoTaskChecksRef = useRef(new Set<string>());
     const pollingImageNodeIdsRef = useRef(new Map<string, AbortController>());
     const pollingAudioNodeIdsRef = useRef(new Map<string, AbortController>());
     const shownProjectModelWarningsRef = useRef(new Set<string>());
-    const hasLoadingTimedNodes = nodes.some((node) => node.metadata?.status === NODE_STATUS_LOADING && !node.metadata.content && (node.type === CanvasNodeType.Video || isCanvasImageNodeType(node.type) || node.type === CanvasNodeType.Audio));
+    const hasLoadingTimedNodes = nodes.some((node) => node.metadata?.status === NODE_STATUS_LOADING && !node.metadata.content && !canvasVideoTaskNeedsReview(node.metadata) && (node.type === CanvasNodeType.Video || isCanvasImageNodeType(node.type) || node.type === CanvasNodeType.Audio));
 
     useEffect(() => {
         if (!hydrated || !projectLoaded || !publicModelSettings || publicSettingsLoading || !projectModelDefaults) return;
@@ -681,6 +685,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     useEffect(() => {
         if (!hydrated) return;
         setProjectLoaded(false);
+        pausedVideoTaskChecksRef.current.clear();
         clipboardRef.current = null;
         setCanvasMeasured(false);
         setInitialAgentRequest(null);
@@ -778,7 +783,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         if (!projectLoaded) return;
         const pollCanvasTasks = () => {
             nodesRef.current.filter((node) => node.metadata?.status === "stopping" && !node.metadata.errorDetails).forEach((node) => { void handleStopNode(node.id); });
-            const videoTargets = nodesRef.current.filter((node) => node.type === CanvasNodeType.Video && canvasVideoTaskId(node.metadata) && ((node.metadata?.status === NODE_STATUS_LOADING && (!node.metadata.content || Boolean(node.metadata.teamApprovalId))) || (canvasVideoTaskId(node.metadata).startsWith("gateway_") && ["pending_usage", "pending_balance"].includes(node.metadata?.billingStatus || ""))));
+            const videoTargets = nodesRef.current.filter((node) => node.type === CanvasNodeType.Video && canvasVideoTaskId(node.metadata) && canvasVideoTaskShouldPoll(node.metadata, pausedVideoTaskChecksRef.current.has(canvasVideoTaskId(node.metadata))) && ((node.metadata?.status === NODE_STATUS_LOADING && (!node.metadata.content || Boolean(node.metadata.teamApprovalId))) || (canvasVideoTaskId(node.metadata).startsWith("gateway_") && ["pending_usage", "pending_balance"].includes(node.metadata?.billingStatus || ""))));
             videoTargets.forEach((node) => {
                 if (pollingVideoNodeIdsRef.current.has(node.id)) return;
                 const taskId = canvasVideoTaskId(node.metadata);
@@ -787,6 +792,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                 const gatewayTask = taskId.startsWith("gateway_") || node.metadata?.channelId === "model-gateway";
                 const billingOnly = gatewayTask && node.metadata?.status !== NODE_STATUS_LOADING;
                 if (!taskId || (gatewayTask ? !useUserStore.getState().token : !node.metadata?.workflowRef && !isAiConfigReady(generationConfig, generationConfig.model))) return;
+                if (node.metadata?.videoTaskPollingPaused) pausedVideoTaskChecksRef.current.add(taskId);
                 const controller = new AbortController();
                 pollingVideoNodeIdsRef.current.set(node.id, controller);
                 void (billingOnly ? fetchGatewayTask(taskId) : node.metadata?.workflowRef
@@ -794,6 +800,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                     : pollVideoGenerationTaskStatus(generationConfig, canvasVideoTaskFromMetadata(node.metadata), controller.signal))
                     .then((task) => {
                         if (controller.signal.aborted) return;
+                        if (task.pollingPaused) pausedVideoTaskChecksRef.current.add(taskId);
                         if (billingOnly) {
                             if (!isNodeTaskActive(node.id, node.metadata?.clientTaskId)) return;
                             if (task.billingStatus !== node.metadata?.billingStatus || task.tokenMode !== node.metadata?.tokenMode || task.actualTokens !== node.metadata?.actualTokens || task.actualInputTokens !== node.metadata?.actualInputTokens || task.actualOutputTokens !== node.metadata?.actualOutputTokens || task.settledCredits !== node.metadata?.settledCredits) {
@@ -2304,8 +2311,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             let next = applyNodeConfigPatch(node, patch);
             if ((patch?.model !== undefined || patch?.channelId !== undefined || patch?.generationMode === "video") && (next.type === CanvasNodeType.Video || next.metadata?.generationMode === "video")) {
                 const config = buildGenerationConfig(effectiveConfig, next, "video");
-                const caps = gatewayModel(config)?.capabilities;
-                if (caps?.resolutions.length === 1 && caps.ratios.length === 1) next = applyNodeConfigPatch(next, { size: config.size, vquality: config.vquality });
+                if (gatewayModel(config)) next = applyNodeConfigPatch(next, { size: config.size, vquality: config.vquality, seconds: config.videoSeconds, generateAudio: config.videoGenerateAudio, watermark: config.videoWatermark });
             }
             return next;
         }));
@@ -3068,6 +3074,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
     const handleGenerateNode = useCallback(
         async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => {
             const sourceNode = nodesRef.current.find((node) => node.id === nodeId);
+            if (sourceNode?.type === CanvasNodeType.Video && canvasVideoTaskNeedsReview(sourceNode.metadata)) { message.warning("原任务待核对，已保留预扣，请先联系管理员核对，不要重复生成。"); return; }
             if (mode === "text" && sourceNode && sourceNode.type !== CanvasNodeType.Text && !await checkProductionRemoval(new Set([nodeId]))) return;
             const generationConfig = buildGenerationConfig(effectiveConfig, sourceNode, mode);
             const workflowRef = mode === "text" ? undefined : sourceNode?.metadata?.workflowRef;
@@ -3726,15 +3733,15 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         videoSize: videoConfig.size,
                         autoGenerateMedia: resolvedAgentConfig.autoGenerateMedia,
                         imageCount: 1,
-                        videoSeconds: agentEffectiveConfig.videoSeconds,
-                        videoGenerateAudio: agentEffectiveConfig.videoGenerateAudio,
-                        videoSupportsAudio: supportsVideoAudioGeneration(videoModel),
+                        videoSeconds: videoConfig.videoSeconds,
+                        videoGenerateAudio: videoConfig.videoGenerateAudio,
+                        videoSupportsAudio: gatewaySupportsAudio(videoConfig) ?? supportsVideoAudioGeneration(videoModel),
                         videoDuration: gatewayVideo ? { min: gatewayVideo.capabilities.minDuration, max: gatewayVideo.capabilities.maxDuration, range: `${gatewayVideo.capabilities.minDuration}～${gatewayVideo.capabilities.maxDuration} 秒，范围内整数秒` } : canvasAgentVideoDurationHint(videoModel),
                         videoCapabilities: gatewayVideo?.capabilities,
-                        audioVoice: isGeminiTtsModel(audioModel) && isGeminiConfig(audioConfig, audioModel) ? agentEffectiveConfig.geminiTtsVoice : isGlmTtsModel(audioModel) ? agentEffectiveConfig.glmTtsVoice : grokTts ? agentEffectiveConfig.grokTtsVoice : agentEffectiveConfig.audioVoice,
+                        audioVoice: isGeminiTtsModel(modelNameForConfig(audioConfig, audioModel)) && isGeminiConfig(audioConfig, audioModel) ? agentEffectiveConfig.geminiTtsVoice : isGlmTtsModel(modelNameForConfig(audioConfig, audioModel)) ? agentEffectiveConfig.glmTtsVoice : grokTts ? agentEffectiveConfig.grokTtsVoice : agentEffectiveConfig.audioVoice,
                         audioLanguage: grokTts ? agentEffectiveConfig.grokTtsLanguage : "",
-                        audioFormat: isGlmTtsModel(audioModel) ? agentEffectiveConfig.glmTtsFormat : grokTts ? agentEffectiveConfig.grokTtsFormat : agentEffectiveConfig.audioFormat,
-                        audioSpeed: isGlmTtsModel(audioModel) ? agentEffectiveConfig.glmTtsSpeed : grokTts ? agentEffectiveConfig.grokTtsSpeed : agentEffectiveConfig.audioSpeed,
+                        audioFormat: isGlmTtsModel(modelNameForConfig(audioConfig, audioModel)) ? agentEffectiveConfig.glmTtsFormat : grokTts ? agentEffectiveConfig.grokTtsFormat : agentEffectiveConfig.audioFormat,
+                        audioSpeed: isGlmTtsModel(modelNameForConfig(audioConfig, audioModel)) ? agentEffectiveConfig.glmTtsSpeed : grokTts ? agentEffectiveConfig.grokTtsSpeed : agentEffectiveConfig.audioSpeed,
                     };
                 }
 
@@ -3958,7 +3965,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                         const durationError = agentWorkflowRef ? "" : gatewayVideo ? (gatewayVideo.variants?.length ? gatewayVariants(gatewayVideo, gatewayParameters({ ...generationConfig, videoSeconds: String(seconds), size: metadata.size || generationConfig.size })).length ? "" : "当前参数没有可用规格" : gatewayInputError(gatewayVideo, [], gatewayParameters({ ...generationConfig, videoSeconds: String(seconds), size: metadata.size || generationConfig.size }))) : validateCanvasAgentVideoSeconds(generationConfig.model, seconds);
                         if (durationError) return { ok: false, code: gatewayVideo ? "unsupported_video_parameters" : "unsupported_duration", message: durationError, supported: gatewayVideo?.capabilities || canvasAgentVideoDurationHint(generationConfig.model) };
                         const generateAudio = typeof args.generateAudio === "boolean" ? args.generateAudio : generationConfig.videoGenerateAudio === "true";
-                        if (!agentWorkflowRef && generateAudio && !supportsVideoAudioGeneration(generationConfig.model)) {
+                        if (!agentWorkflowRef && generateAudio && !(gatewaySupportsAudio(generationConfig) ?? supportsVideoAudioGeneration(generationConfig.model))) {
                             return { ok: false, code: "video_audio_not_supported", message: "当前全局视频模型不支持视频原生声音" };
                         }
                         metadata.seconds = String(seconds);
@@ -3984,7 +3991,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
                     const layoutSourceNodes = mode === "image" ? [] : mode === "video" ? nodesRef.current.filter((node) => !node.metadata?.groupId && (node.type === CanvasNodeType.Text || isCanvasImageNodeType(node.type) || node.type === CanvasNodeType.Group)) : sourceNodes;
                     let node = createCanvasNode(targetType, nextNodeCenter(targetType, layoutSourceNodes), metadata);
-                    if (mode === "video") node = applyNodeConfigPatch(node, { size: generationConfig.size });
+                    if (mode === "video") node = applyNodeConfigPatch(node, { size: metadata.size || generationConfig.size });
                     node.title = stringValue("title") || prompt.slice(0, 32) || (mode === "video" ? "视频" : mode === "audio" ? "音频" : "图片");
                     const createdConnections = sourceNodeIds.map((sourceNodeId) => ({ id: nanoid(), fromNodeId: sourceNodeId, toNodeId: node.id }));
                     const nextNodes = [...nodesRef.current, node];
@@ -4050,6 +4057,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
 
     const handleRetryNode = useCallback(
         async (node: CanvasNodeData) => {
+            if (node.type === CanvasNodeType.Video && canvasVideoTaskNeedsReview(node.metadata)) { message.warning("原任务待核对，已保留预扣，请先联系管理员核对，不要重复生成。"); return; }
             const sourceNode = findRetrySourceNode(node.id, nodesRef.current, connectionsRef.current) || node;
             const retryWorkflowRef = node.metadata?.workflowRef;
             const batchPrimaryId = retryWorkflowRef && isCanvasImageNodeType(node.type) && node.metadata?.isBatchRoot ? node.metadata.primaryImageId : undefined;
@@ -4105,7 +4113,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
             setRunningNodeId(node.id);
             const retryStartedAt = Date.now();
             const retrySuffix = nanoid();
-            const recoverGatewayRequest = node.type === CanvasNodeType.Video && (generationConfig.activeChannelId === "model-gateway" || channelProtocolForConfig(generationConfig) === "gateway") && node.metadata?.clientTaskId && !["released", "settled"].includes(node.metadata?.billingStatus || "") && !canvasVideoTaskFailed({ id: "", status: node.metadata?.videoTaskStatus });
+            const recoverGatewayRequest = node.type === CanvasNodeType.Video && Boolean(gatewayModel(generationConfig)) && node.metadata?.clientTaskId && !["released", "settled"].includes(node.metadata?.billingStatus || "") && !canvasVideoTaskFailed({ id: "", status: node.metadata?.videoTaskStatus });
             const retryVideoTaskId = node.type === CanvasNodeType.Video ? recoverGatewayRequest ? node.metadata!.clientTaskId! : `client_video_task_${retrySuffix}` : "";
             const retryImageTaskId = isCanvasImageNodeType(node.type) ? `client_image_task_${retrySuffix}` : "";
             const retryAudioTaskId = node.type === CanvasNodeType.Audio ? `client_audio_task_${retrySuffix}` : "";
@@ -4356,7 +4364,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
         if (!projectLoaded || !canvasMeasured || !nodeId || focusedLinkRef.current === nodeId) return;
         focusedLinkRef.current = nodeId;
         if (nodesRef.current.some((node) => node.id === nodeId)) focusNode(nodeId);
-        else message.info("关联节点已被移除，可回到短剧制作重新放入画布");
+        else message.info("关联节点已被移除，可回到故事创作重新放入画布");
     }, [canvasMeasured, focusNode, message, projectLoaded, searchParams]);
 
     if (!projectLoaded) return <CanvasRefreshShell />;
@@ -4494,7 +4502,7 @@ function InfiniteCanvasPage({ projectId }: { projectId: string }) {
                             batchMotion={batchMotionById.get(node.id)}
                             showImageInfo={showImageInfo}
                             mentionReferences={mentionReferencesByNodeId.get(node.id) || []}
-                            now={node.metadata?.status === NODE_STATUS_LOADING && !node.metadata.content && (node.type === CanvasNodeType.Video || isCanvasImageNodeType(node.type) || node.type === CanvasNodeType.Audio) ? canvasNow : undefined}
+                            now={node.metadata?.status === NODE_STATUS_LOADING && !node.metadata.content && !canvasVideoTaskNeedsReview(node.metadata) && (node.type === CanvasNodeType.Video || isCanvasImageNodeType(node.type) || node.type === CanvasNodeType.Audio) ? canvasNow : undefined}
                             renderPanel={(panelNode) =>
                                 panelNode.type === CanvasNodeType.Config ? (
                                     <CanvasConfigComposer
@@ -5233,7 +5241,7 @@ function CanvasTopBar({
                             items: [
                                 { key: "home", icon: <Home className="size-4" />, label: "主页", onClick: onHome },
                                 { key: "projects", icon: <Images className="size-4" />, label: "返回项目", onClick: onProjects },
-                                { key: "production", icon: <Layers3 className="size-4" />, label: "短剧制作", onClick: () => router.push(`/canvas/project/${workspaceId}/production`) },
+                                { key: "production", icon: <Layers3 className="size-4" />, label: "故事创作", onClick: () => router.push(`/canvas/project/${workspaceId}/production`) },
                                 { key: "production-tasks", icon: <List className="size-4" />, label: "镜头任务", onClick: () => router.push(`/canvas/project/${workspaceId}/production?tab=tasks`) },
                                 { key: "production-delivery", icon: <Video className="size-4" />, label: "分集交付", onClick: () => router.push(`/canvas/project/${workspaceId}/production?tab=delivery`) },
                                 { type: "divider" },
@@ -5289,10 +5297,13 @@ function CanvasTopBar({
 
                 <div className="pointer-events-auto flex items-center gap-1.5">
                     <Dropdown trigger={["click"]} menu={{ items: [
+                        { key: "novel", label: "小说章节", onClick: () => router.push(`/canvas/project/${workspaceId}/production?tab=novel`) },
+                        { key: "story", label: "故事设定", onClick: () => router.push(`/canvas/project/${workspaceId}/production?tab=story`) },
+                        { key: "script", label: "剧本与场次", onClick: () => router.push(`/canvas/project/${workspaceId}/production?tab=script`) },
                         { key: "shots", label: "镜头清单", onClick: () => router.push(`/canvas/project/${workspaceId}/production?tab=shots`) },
                         { key: "tasks", label: "镜头任务与成本", onClick: () => router.push(`/canvas/project/${workspaceId}/production?tab=tasks`) },
                         { key: "delivery", label: "分集预览与成片", onClick: () => router.push(`/canvas/project/${workspaceId}/production?tab=delivery`) },
-                    ] }}><Button type="text" className="!h-8 !px-2" icon={<Layers3 className="size-4" />} aria-label="当前项目短剧制作"><span className="hidden sm:inline">短剧制作</span></Button></Dropdown>
+                    ] }}><Button type="text" className="!h-8 !px-2" icon={<Layers3 className="size-4" />} aria-label="当前项目故事创作"><span className="hidden sm:inline">故事创作</span></Button></Dropdown>
                     <UserStatusActions
                         variant="canvas"
                         accountOpen={accountOpen}
@@ -5461,7 +5472,7 @@ function buildAudioGenerationMetadata(config: AiConfig, sourceMetadata?: CanvasN
 
 function selectAudioReference(config: AiConfig, metadata: CanvasNodeMetadata | undefined, references: ReferenceAudio[]) {
     const autodl = isAutoDLConfig(config, config.model || config.audioModel);
-    if (!autodl && !isMimoVoiceCloneModel(config.model || config.audioModel)) return undefined;
+    if (!autodl && !isMimoVoiceCloneModel(modelNameForConfig(config, config.model || config.audioModel))) return undefined;
     const selectedId = (autodl ? metadata?.referenceAudioNodeId : metadata?.mimoVoiceCloneAudioNodeId) || "";
     if (selectedId) {
         const selected = references.find((item) => item.id === selectedId);
@@ -5612,7 +5623,7 @@ function getInputSummary(inputs: NodeGenerationInput[]) {
 function applyCanvasVideoTaskUpdate(nodes: CanvasNodeData[], nodeId: string, task: VideoResponse, config: AiConfig, startedAt: number, fallbackSize: { width: number; height: number }, clientTaskId?: string) {
     const target = nodes.find((node) => node.id === nodeId);
     if (!target || target.metadata?.status === "stopped" || (target.metadata?.status === "stopping" && !canvasVideoTaskCompleted(task)) || (clientTaskId && target.metadata?.clientTaskId !== clientTaskId)) return nodes;
-    return nodes.map((node) => {
+    const updated = nodes.map((node) => {
         if (node.id !== nodeId) return node;
         const progress = typeof task.progress === "number" ? Math.max(0, Math.min(100, task.progress)) : node.metadata?.progress || 0;
         const url = task.video_url || task.url || "";
@@ -5622,7 +5633,7 @@ function applyCanvasVideoTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
         const metadata: CanvasNodeMetadata = {
             ...node.metadata,
             status: failed ? NODE_STATUS_ERROR : completed ? NODE_STATUS_SUCCESS : NODE_STATUS_LOADING,
-            errorDetails: failed ? task.error?.message || (completed ? "视频生成完成但没有返回视频地址" : "视频生成失败") : undefined,
+            errorDetails: failed ? task.error?.message || (completed ? "视频生成完成但没有返回视频地址" : "视频生成失败") : task.billingStatus === "submission_unknown" ? canvasVideoReviewNotice(task) : undefined,
             model: task.model || config.model,
             size: task.channelId === "model-gateway" || task.id.startsWith("gateway_") ? node.metadata?.size || config.size : task.size || node.metadata?.size || config.size,
             seconds: task.seconds || node.metadata?.seconds || config.videoSeconds,
@@ -5633,10 +5644,11 @@ function applyCanvasVideoTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
             characterOrientation: node.metadata?.characterOrientation || config.videoCharacterOrientation,
             watermark: node.metadata?.watermark || config.videoWatermark,
             startedAt: taskStartedAt,
-            durationMs: Date.now() - taskStartedAt,
+            durationMs: task.billingStatus === "submission_unknown" && canvasVideoTaskNeedsReview(node.metadata) ? node.metadata?.durationMs ?? 0 : Date.now() - taskStartedAt,
             progress,
             videoTaskId: task.channelId === "model-gateway" || task.id.startsWith("gateway_") ? task.id : task.task_id || task.id || node.metadata?.videoTaskId,
             videoTaskStatus: task.status,
+            videoTaskPollingPaused: task.pollingPaused === true,
             videoTaskVideoId: task.video_id || node.metadata?.videoTaskVideoId,
             videoTaskTranslation: task.translationSnapshot,
             billingStatus: task.billingStatus,
@@ -5647,7 +5659,7 @@ function applyCanvasVideoTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
             reservedCredits: task.reservedCredits,
             settledCredits: task.settledCredits,
         };
-        if (!completed || !url) return { ...node, metadata };
+        if (!completed || !url) return canvasVideoTaskNeedsReview(metadata) && Object.entries(metadata).every(([key, value]) => node.metadata?.[key as keyof CanvasNodeMetadata] === value) ? node : { ...node, metadata };
         const taskSize = parseCanvasVideoTaskSize(task.size, fallbackSize);
         const videoSize = fitNodeSize(taskSize.width, taskSize.height, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
         return {
@@ -5669,6 +5681,7 @@ function applyCanvasVideoTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
             },
         };
     });
+    return updated.every((node, index) => node === nodes[index]) ? nodes : updated;
 }
 
 function canvasImageTaskURLs(task: CanvasImageTask) {
@@ -5681,7 +5694,7 @@ function canvasImageTaskChildIds(nodeId: string, task: CanvasImageTask) {
 
 function applyCanvasImageTaskUpdate(nodes: CanvasNodeData[], nodeId: string, task: CanvasImageTask, startedAt: number, fallbackSize: { width: number; height: number }, clientTaskId?: string) {
     const target = nodes.find((node) => node.id === nodeId);
-    if (!target || target.metadata?.status === "stopped" || (target.metadata?.status === "stopping" && !canvasTaskCompleted(task.status) && !canvasImageTaskURLs(task).length && task.status.toLowerCase() !== "failed") || (clientTaskId && target.metadata?.clientTaskId !== clientTaskId)) return nodes;
+    if (!target || target.metadata?.status === "stopped" || (target.metadata?.status === "stopping" && !canvasTaskCompleted(task.status) && !canvasImageTaskURLs(task).length && !["failed", "unknown"].includes(task.status.toLowerCase())) || (clientTaskId && target.metadata?.clientTaskId !== clientTaskId)) return nodes;
     if (target.metadata?.isBatchRoot && target.metadata.imageTaskId !== task.id) return nodes;
     const urls = canvasImageTaskURLs(task);
     const updated = nodes.map((node) => {
@@ -5689,12 +5702,13 @@ function applyCanvasImageTaskUpdate(nodes: CanvasNodeData[], nodeId: string, tas
         const progress = typeof task.progress === "number" ? Math.max(0, Math.min(100, task.progress)) : node.metadata?.progress || 0;
         const url = urls[0] || "";
         const completed = canvasTaskCompleted(task.status) || Boolean(url);
-        const failed = canvasTaskFailed(task.status) || (completed && !url);
+        const needsReview = task.status === "unknown" && !completed;
+        const failed = needsReview || canvasTaskFailed(task.status) || (completed && !url);
         const taskStartedAt = parseCanvasTaskTime(task.started_at ?? task.startedAt ?? task.created_at ?? task.createdAt) || startedAt;
         const metadata: CanvasNodeMetadata = {
             ...node.metadata,
             status: failed ? NODE_STATUS_ERROR : completed ? NODE_STATUS_SUCCESS : NODE_STATUS_LOADING,
-            errorDetails: failed ? task.error?.message || "图片生成失败" : undefined,
+            errorDetails: needsReview ? "图片任务结果待核对，请先查看任务记录再决定是否重试" : failed ? task.error?.message || "图片生成失败" : undefined,
             startedAt: taskStartedAt,
             durationMs: Date.now() - taskStartedAt,
             progress,
@@ -5907,18 +5921,19 @@ function applyCanvasImageTaskConnections(connections: CanvasConnection[], nodeId
 
 function applyCanvasAudioTaskUpdate(nodes: CanvasNodeData[], nodeId: string, task: CanvasAudioTask, startedAt: number, clientTaskId?: string) {
     const target = nodes.find((node) => node.id === nodeId);
-    if (!target || target.metadata?.status === "stopped" || (target.metadata?.status === "stopping" && !canvasTaskCompleted(task.status) && !task.audio_url && !task.url) || (clientTaskId && target.metadata?.clientTaskId !== clientTaskId)) return nodes;
+    if (!target || target.metadata?.status === "stopped" || (target.metadata?.status === "stopping" && !canvasTaskCompleted(task.status) && !task.audio_url && !task.url && !["failed", "unknown"].includes(task.status.toLowerCase())) || (clientTaskId && target.metadata?.clientTaskId !== clientTaskId)) return nodes;
     return nodes.map((node) => {
         if (node.id !== nodeId) return node;
         const progress = typeof task.progress === "number" ? Math.max(0, Math.min(100, task.progress)) : node.metadata?.progress || 0;
         const url = task.audio_url || task.url || "";
         const completed = canvasTaskCompleted(task.status) || Boolean(url);
-        const failed = canvasTaskFailed(task.status) || (completed && !url);
+        const needsReview = task.status === "unknown" && !completed;
+        const failed = needsReview || canvasTaskFailed(task.status) || (completed && !url);
         const taskStartedAt = parseCanvasTaskTime(task.started_at ?? task.startedAt ?? task.created_at ?? task.createdAt) || startedAt;
         const metadata: CanvasNodeMetadata = {
             ...node.metadata,
             status: failed ? NODE_STATUS_ERROR : completed ? NODE_STATUS_SUCCESS : NODE_STATUS_LOADING,
-            errorDetails: failed ? task.error?.message || "音频生成失败" : undefined,
+            errorDetails: needsReview ? "音频任务结果待核对，请先查看任务记录再决定是否重试" : failed ? task.error?.message || "音频生成失败" : undefined,
             startedAt: taskStartedAt,
             durationMs: Date.now() - taskStartedAt,
             progress,
@@ -6072,6 +6087,8 @@ function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | undefine
         videoMode: node?.metadata?.mode || config.videoMode || defaultConfig.videoMode,
         videoNegativePrompt: node?.metadata?.negativePrompt || config.videoNegativePrompt || defaultConfig.videoNegativePrompt,
         videoMultiShot: node?.metadata?.multiShot || config.videoMultiShot || defaultConfig.videoMultiShot,
+        videoMultiPrompt: node?.metadata?.klingMultiPrompt !== undefined ? [] : config.videoMultiPrompt,
+        videoElementList: node?.metadata?.klingElementList !== undefined ? [] : config.videoElementList,
         videoShotType: node?.metadata?.shotType || config.videoShotType || defaultConfig.videoShotType,
         videoGenerateAudio: node?.metadata?.generateAudio || config.videoGenerateAudio || defaultConfig.videoGenerateAudio,
         videoCharacterOrientation: node?.metadata?.characterOrientation || config.videoCharacterOrientation || defaultConfig.videoCharacterOrientation,

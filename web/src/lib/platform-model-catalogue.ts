@@ -49,7 +49,7 @@ export function platformModelCatalogue(settings: AdminPublicSettings | null): Pl
             const credits = modelCreditCost(config.modelCosts, model);
             if (!allowed.has(model) || credits === null) return [];
             const capability = (["image", "video", "audio", "text"] as const).find((value) => modelMatchesCapability(model, value, channel.protocol, channel.modelCapabilities)) || "text";
-            return [{ id: `${channel.id}:${model}`, name: model, model, channel: channel.name || "平台渠道", capability, credits, unit: capability === "video" ? "秒" : capability === "image" ? "张" : "次", workflow: false }];
+            return [{ id: `${channel.id}:${model}`, name: channel.modelNames?.[model] || model, model, channel: channel.name || "平台渠道", capability, credits, unit: capability === "video" ? "秒" : capability === "image" ? "张" : "次", workflow: false }];
         });
     });
 }

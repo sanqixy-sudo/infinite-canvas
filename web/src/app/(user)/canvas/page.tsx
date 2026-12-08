@@ -95,7 +95,7 @@ export default function CanvasPage() {
             }
             message.success(`已导入 ${bundle.projects.length} 张画布、${bundle.productions.length} 份制作计划和素材，生成任务与账单不会复制`);
         } catch (error) {
-            message.error(error instanceof Error ? `导入未完成：${error.message}。已导入部分会保留；已缓存的制作草稿可在对应项目的“短剧制作”中继续保存，无需重新导入。` : "导入失败，请选择有效的画布压缩包");
+            message.error(error instanceof Error ? `导入未完成：${error.message}。已导入部分会保留；已缓存的制作草稿可在对应项目的“故事创作”中继续保存，无需重新导入。` : "导入失败，请选择有效的画布压缩包");
         } finally {
             setImporting(false);
             if (inputRef.current) inputRef.current.value = "";

@@ -44,6 +44,7 @@ func gatewayCall(ctx context.Context, cfg model.GatewaySettings, method, path st
 }
 
 func publicGatewayConfig(cfg model.GatewaySettings) model.GatewaySettings {
+	cfg.ConnectionType = gatewayConnectionType(cfg.ConnectionType)
 	cfg.HasAPIKey = cfg.APIKey != ""
 	cfg.APIKey = ""
 	if cfg.Catalog == nil { cfg.Catalog = []gm.ModelDefinition{} }
@@ -59,28 +60,37 @@ func AdminGatewaySettings(ctx context.Context) (model.GatewaySettings, error) {
 
 func SaveGatewaySettings(ctx context.Context, cfg model.GatewaySettings) (model.GatewaySettings, error) {
 	if _, err := commerceUser(ctx, true); err != nil { return cfg, err }
+	storageProviderLocationsMu.Lock()
+	defer storageProviderLocationsMu.Unlock()
 	s, err := repository.GetSettings(); if err != nil { return cfg, err }
+	previous := s.Private.Gateway
+	if err:=prepareGatewayCatalog(&cfg,s.Private.Gateway);err!=nil{return model.GatewaySettings{},err}
 	cfg.BaseURL = strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	cfg.MediaBaseURL = strings.TrimRight(strings.TrimSpace(cfg.MediaBaseURL), "/")
 	for _, raw := range []string{cfg.BaseURL, cfg.MediaBaseURL} {
 		if raw == "" { continue }; u, err := url.Parse(raw)
 		if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") { return cfg, safeMessageError{message:"地址须为不含用户名、查询参数的 HTTP(S) 地址"} }
 	}
-	if cfg.APIKey == "" { cfg.APIKey = s.Private.Gateway.APIKey }
-	if cfg.Enabled && (cfg.BaseURL == "" || cfg.APIKey == "") { return cfg, safeMessageError{message:"请先填写中间件地址和连接密钥"} }
-	// Catalog can only be changed through synchronization, never supplied by the browser.
-	cfg.Catalog = s.Private.Gateway.Catalog
+	if cfg.APIKey == "" {
+		previousURL,_ := url.Parse(s.Private.Gateway.BaseURL)
+		currentURL,_ := url.Parse(cfg.BaseURL)
+		changedOrigin := previousURL != nil && currentURL != nil && (previousURL.Scheme != currentURL.Scheme || !strings.EqualFold(previousURL.Host,currentURL.Host))
+		if s.Private.Gateway.APIKey != "" && (cfg.ConnectionType != gatewayConnectionType(s.Private.Gateway.ConnectionType) || changedOrigin) { return model.GatewaySettings{},safeMessageError{message:"切换连接方式或服务站点时请重新填写对应服务的 API 令牌"} }
+		cfg.APIKey = s.Private.Gateway.APIKey
+	}
+	if cfg.Enabled && (cfg.BaseURL == "" || cfg.APIKey == "") { return cfg, safeMessageError{message:"请先填写服务地址和连接密钥"} }
 	seen := map[string]bool{}
 	for _, policy := range cfg.Models {
 		if seen[policy.Model] { return cfg, safeMessageError{message:"模型定价重复"} }; seen[policy.Model] = true
 		if !policy.Enabled { continue }
 		index := slices.IndexFunc(cfg.Catalog, func(m gm.ModelDefinition) bool { return m.ID == policy.Model })
-		if index < 0 { return cfg, safeMessageError{message:"模型未同步，请先同步模型清单"} }
+		if index < 0 { return cfg, safeMessageError{message:"模型不在目录中，请先配置模型目录"} }
 		if _, err := gatewaySale(cfg.Catalog[index], policy); err != nil { return cfg, err }
 	}
 	s.Private.Gateway = cfg
 	if err:=validateGatewayChannelConflicts(s);err!=nil{return model.GatewaySettings{},err}
-	_, err = repository.SaveSettings(s, now())
+	err = repository.SaveGatewaySettings(previous, cfg, now())
+	if errors.Is(err,repository.ErrGatewaySettingsChanged) { return model.GatewaySettings{},safeMessageError{message:err.Error()} }
 	return publicGatewayConfig(cfg), err
 }
 
@@ -89,7 +99,7 @@ func validateGatewayChannelConflicts(s model.Settings) error {
 	for _,policy:=range s.Private.Gateway.Models {
 		if !policy.Enabled{continue}
 		for _,channel:=range s.Private.Channels {
-			if channel.Enabled && slices.Contains(channel.Models,policy.Model){return safeMessageError{message:"模型 "+policy.Model+" 已在旧渠道启用，请先停用旧渠道中的同名模型再发布中间件模型"}}
+			if channel.Enabled && slices.Contains(channel.Models,policy.Model){return safeMessageError{message:"模型 "+policy.Model+" 已在旧渠道启用，请先停用旧渠道中的同名模型再发布通用视频模型"}}
 		}
 	}
 	return nil
@@ -99,6 +109,8 @@ func SyncGatewayModels(ctx context.Context) (model.GatewaySettings, error) {
 	if _, err := commerceUser(ctx, true); err != nil { return model.GatewaySettings{}, err }
 	s, err := repository.GetSettings(); if err != nil { return model.GatewaySettings{}, err }
 	cfg := s.Private.Gateway
+	cfg.Models = slices.Clone(cfg.Models)
+	if gatewayConnectionType(cfg.ConnectionType)==model.GatewayConnectionNewAPI{return model.GatewaySettings{},safeMessageError{message:"New 直连不支持同步模型能力和价格，请在模型目录中手动配置"}}
 	if cfg.BaseURL == "" || cfg.APIKey == "" { return cfg, safeMessageError{message:"请先保存中间件地址和连接密钥"} }
 	var catalog []gm.ModelDefinition
 	if err := gatewayCall(ctx, cfg, "GET", "/v1/models", nil, &catalog); err != nil { return model.GatewaySettings{}, err }
@@ -117,8 +129,10 @@ func SyncGatewayModels(ctx context.Context) (model.GatewaySettings, error) {
 		if fresh < 0 || old < 0 || cfg.Catalog[old].Revision != catalog[fresh].Revision { cfg.Models[i].Enabled = false }
 	}
 	cfg.Catalog = catalog
-	s.Private.Gateway = cfg
-	_, err = repository.SaveSettings(s, now())
+	storageProviderLocationsMu.Lock()
+	err = repository.SaveGatewaySettings(s.Private.Gateway, cfg, now())
+	storageProviderLocationsMu.Unlock()
+	if errors.Is(err,repository.ErrGatewaySettingsChanged) { return model.GatewaySettings{},safeMessageError{message:err.Error()} }
 	return publicGatewayConfig(cfg), err
 }
 
@@ -188,7 +202,8 @@ func gatewaySale(def gm.ModelDefinition, p model.GatewayPolicy) (model.GatewaySa
 
 func appendGatewayPublic(settings *model.PublicSetting, cfg model.GatewaySettings) {
 	if !cfg.Enabled { return }
-	channel := model.PublicModelChannelInfo{ID:"model-gateway", Protocol:"gateway", Name:"模型中间件", Enabled:true, Weight:1, ModelCapabilities:map[string]string{}}
+	name:="通用视频";if gatewayConnectionType(cfg.ConnectionType)==model.GatewayConnectionNewAPI{name="通用视频 · 直连 New"}
+	channel := model.PublicModelChannelInfo{ID:"model-gateway", Protocol:"gateway", Name:name, Enabled:true, Weight:1, ModelCapabilities:map[string]string{}}
 	for _, def := range cfg.Catalog {
 		i := slices.IndexFunc(cfg.Models,func(p model.GatewayPolicy) bool { return p.Model == def.ID && p.Enabled })
 		if i < 0 { continue }; p := cfg.Models[i]

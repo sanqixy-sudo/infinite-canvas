@@ -6,9 +6,9 @@ import { persist } from "zustand/middleware";
 
 import { directAIProviderForProtocol, isWorkflowProtocol, type DirectAIProvider, type ModelChannelProtocol } from "@/lib/model-channel";
 import type { WorkflowRef, WorkflowSummary } from "@/lib/workflow-channel";
-import type { PublishedGatewayModel } from "@/lib/model-gateway";
 import { apiGet } from "@/services/api/request";
-import type { AdminPublicSettings } from "@/services/api/admin";
+import type { AdminPublicSettings, AdminPublicModelChannelInfo } from "@/services/api/admin";
+import { publicModelChannel } from "@/lib/model-access";
 import { useUserStore } from "@/stores/use-user-store";
 
 export type LocalModelChannel = {
@@ -94,7 +94,7 @@ export type AiConfig = {
         workflowAgent: string;
     };
     localChannels: LocalModelChannel[];
-    publicChannels: Array<{ id?: string; protocol?: LocalModelChannel["protocol"]; name?: string; baseUrl?: string; models?: string[]; modelCapabilities?: ModelCapabilities; gatewayModels?: PublishedGatewayModel[]; parameterTranslationModels?: string[]; workflows?: WorkflowSummary[]; weight?: number; timeout?: number; enabled?: boolean; remark?: string }>;
+    publicChannels: Array<Partial<AdminPublicModelChannelInfo>>;
     syncStorageConfig: boolean;
     syncWebDAVStorageConfig: boolean;
     activeChannelId: string;
@@ -204,7 +204,8 @@ export function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPubl
     const fallbackModel = validDefault(modelChannel?.defaultModel || "", textModels) || fallbackTextModel;
     const fallbackImageModel = validDefault(modelChannel?.defaultImageModel || "", imageModels) || preferredModel(imageModels, isImageModelName) || imageModels[0] || "";
     const fallbackVideoModel = validDefault(modelChannel?.defaultVideoModel || "", videoModels) || preferredModel(videoModels, isVideoModelName) || videoModels[0] || "";
-    const fallbackAudioModel = preferredModel(audioModels, isAudioModelName) || audioModels[0] || "";
+    const fallbackAudioModel = validDefault(modelChannel?.defaultAudioModel || "", audioModels) || preferredModel(audioModels, isAudioModelName) || audioModels[0] || "";
+    const selectedModel = (model: string, channelId: string, available: string[], fallback: string) => available.includes(model) || canUseRemoteChannel && modelChannel && config.channelMode === "remote" && model && channelId ? model : fallback;
     const workflowRef = (ref: WorkflowRef | undefined, capability: ModelCapability) => ref?.scope === "system" && channels.some((channel) => channel.id === ref.channelId && channel.workflows?.some((workflow) => workflow.enabled && workflow.capability === capability && workflow.provider === channel.protocol && workflow.kind === ref.kind && workflow.workflowId === ref.workflowId)) ? ref : undefined;
     return {
         ...config,
@@ -217,11 +218,11 @@ export function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPubl
         videoModels,
         textModels,
         audioModels,
-        model: textModels.includes(config.model) ? config.model : fallbackModel,
-        imageModel: imageModels.includes(config.imageModel) ? config.imageModel : fallbackImageModel,
-        videoModel: videoModels.includes(config.videoModel) ? config.videoModel : fallbackVideoModel,
-        textModel: textModels.includes(config.textModel) ? config.textModel : fallbackTextModel || fallbackModel,
-        audioModel: audioModels.includes(config.audioModel) ? config.audioModel : fallbackAudioModel,
+        model: selectedModel(config.model, config.activeChannelId, textModels, fallbackModel),
+        imageModel: selectedModel(config.imageModel, config.imageChannelId, imageModels, fallbackImageModel),
+        videoModel: selectedModel(config.videoModel, config.videoChannelId, videoModels, fallbackVideoModel),
+        textModel: selectedModel(config.textModel, config.textChannelId, textModels, fallbackTextModel || fallbackModel),
+        audioModel: selectedModel(config.audioModel, config.audioChannelId, audioModels, fallbackAudioModel),
         imageWorkflowRef: workflowRef(config.imageWorkflowRef, "image"),
         videoWorkflowRef: workflowRef(config.videoWorkflowRef, "video"),
         audioWorkflowRef: workflowRef(config.audioWorkflowRef, "audio"),
@@ -371,6 +372,7 @@ export function resolveModelForCapability(config: AiConfig, currentModel: string
     const fallbackModel = capability === "image" ? defaultConfig.imageModel : capability === "video" ? defaultConfig.videoModel : capability === "audio" ? defaultConfig.audioModel : defaultConfig.textModel;
     const selectableModels = selectableModelsByCapability(config, capability);
     const channels = config.channelMode === "remote" ? config.publicChannels : config.localChannels;
+    if (config.channelMode === "remote" && config.publicChannels.length && currentModel) return currentModel;
     const matches = (model: string | undefined) => Boolean(model && (config.channelMode === "remote" || selectableModels.length || channels.some((channel) => channel.models?.includes(model) && channel.modelCapabilities?.[model]) ? selectableModels.includes(model) : modelMatchesCapability(model, capability)));
     if (matches(currentModel)) return currentModel!;
     if (matches(configuredModel)) return configuredModel;
@@ -548,8 +550,7 @@ export function channelIdForActiveModel(config: AiConfig) {
     const channels = (config.channelMode === "remote" ? config.publicChannels : normalizeLocalChannels(config)).filter((channel) => !isWorkflowProtocol(channel.protocol || ""));
     const selectedChannelId = config.model === config.imageModel ? config.imageChannelId : config.model === config.videoModel ? config.videoChannelId : config.model === config.audioModel ? config.audioChannelId : config.model === config.textModel ? config.textChannelId : "";
     if (config.channelMode === "remote") {
-        const matchingChannels = config.publicChannels.filter((channel) => channel.enabled !== false && !isWorkflowProtocol(channel.protocol || "") && channel.models?.includes(config.model));
-        return [config.activeChannelId, selectedChannelId].find((id) => matchingChannels.some((channel) => channel.id === id)) || matchingChannels[0]?.id || "";
+        return publicModelChannel(config)?.id || config.activeChannelId || selectedChannelId || "";
     }
     const selectedChannel = channels.find((channel) => channel.id === selectedChannelId);
     if (config.activeChannelId && channels.some((channel) => channel.id === config.activeChannelId && channel.models?.includes(config.model))) return config.activeChannelId;
@@ -577,7 +578,7 @@ export function localChannelForActiveModel(config: AiConfig) {
 
 export function channelProtocolForConfig(config: AiConfig): LocalModelChannel["protocol"] {
     const channel = config.channelMode === "remote"
-        ? config.publicChannels.find((item) => item.id === channelIdForActiveModel(config)) || config.publicChannels.find((item) => !isWorkflowProtocol(item.protocol || ""))
+        ? publicModelChannel(config)
         : localChannelForActiveModel(config);
     return channel?.protocol || "openai";
 }

@@ -31,17 +31,25 @@ fca 阶段曾部署 `fca04adc3709c4bdede7d7ea47b11313bdeb8ceb6`，此处保留�
 
 | 表 | 关键字段 | 约束与用途 |
 | --- | --- | --- |
-| `production_projects` | `id`、`user_id`、`workspace_id`、`title`、`synopsis`、`style_guide`、`revision`、`created_at`、`updated_at` | `id`主键；`user_id + workspace_id`唯一；workspace必须为当前账号现存根画布；revision从1开始 |
-| `production_episodes` | `project_id`、`id`、`title`、`script`、`order`、`delivery` | `project_id + id`复合主键；剧本长文本，最多100000字；delivery为可选JSON，保存本集音轨及字幕编辑 |
+| `production_projects` | `id`、`user_id`、`workspace_id`、`title`、`synopsis`、`style_guide`、`story`、`revision`、`created_at`、`updated_at` | `id`主键；`user_id + workspace_id`唯一；workspace必须为当前账号现存根画布；revision从1开始 |
+| `production_episodes` | `project_id`、`id`、`title`、`script`、`source_chapter_ids`、`order`、`delivery` | `project_id + id`复合主键；剧本长文本，最多100000字；delivery为可选JSON，保存本集音轨及字幕编辑 |
 | `production_scenes` | `project_id`、`id`、`episode_id`、`title`、`description`、`order` | 同一计划内关联分集 |
 | `production_assets` | `project_id`、`id`、`kind`、`title`、`description`、`variant_of`、`node_references` | kind为character/scene/prop/voice/style；变体同类型且无循环；JSON引用数组`[{canvasId,nodeId}]`，最多50条 |
 | `production_shots` | `project_id`、`id`、`episode_id`、`scene_id`、`order`、`title`、`description`、`dialogue`、`camera`、`seconds`、`asset_ids`、`canvas_id`、`text_node_id`、`image_node_id`、`video_node_id`、`status` | 同一计划内关联分集/场次/资产；asset_ids为JSON数组；seconds为1～86400整数；status为draft/ready，表示规划状态 |
+
+本轮写作字段尚未部署：`production_projects.story` 是可选 JSON，包含 `{outline,world,rules,state,chapters,notes,relations}`。大纲最多 50000 字、世界观/长期创作规则 rules/剧情状态 state 各 20000 字；chapters 最多 100 项，每章 `{id,title,volume,summary,content,order,versions}`，标题与可选卷名各 180 字、梗概 4000 字、正文 100000 字，versions 最多 5 项 `{id,title,summary,content,createdAt}`。notes 最多 200 项 `{id,kind,title,content,status}`，kind 为 faction/lore/foreshadow，status 为 open/resolved，内容最多 20000 字。relations 最多 300 项 `{id,fromId,toId,label}`，连接同计划的资产或设定，不能指向自身，描述最多 300 字。写作标识与计划已有子记录全局去重。
+
+`production_episodes.source_chapter_ids` 是可选 JSON 字符串数组，对外字段 `sourceChapterIds`，最多 100 项且不重复，只能关联本计划已有小说章节。删除章节需同时解除来源关联，保留已改编的剧本。新增字段直接由 AutoMigrate 注册，使用既有 CAS 与事务，不新增兼容迁移。整份计划（包括小说历史）仍限制 4 MiB。
+
+`production_episodes.elements` 是可选 JSON 数组，每集最多 1000 项 `{id,type,text,sceneId?,characterId?,extension?}`。type 为 scene_heading/action/character/parenthetical/dialogue/transition/subtitle/note，text 最多 20000 字、extension 最多 180 字；场景只引用本集场次，角色只引用 character 资产，非对应类型不得携带引用。元素 ID 与计划内所有写作/制作标识去重。存在元素时服务端由当前角色和场次重建 script，仍限制 100000 字；纯文本修改必须解除 elements，避免双份正文分歧。
+
+`production_shots.source_start_seconds` 对外为 `sourceStartSeconds`，有限秒数 0～3600，供源视频裁切使用。成片快照 clips 同样保存该字段，下载后以实际源时长验证「起点 + 使用时长」，FFmpeg 从该起点解码；图片不按此字段寻址。
 
 四张子表均使用`project_id + id`复合主键，完整文档保存以revision做CAS：用户行锁→计划行锁→读取引用画布→业务校验→更新计划并重写子表，同一事务失败全部回滚。业务层验证子表关联，未依赖数据库级外键。查询通过主表账号归属取子记录，用户ID不从客户端文档采信。
 
 `production_shots`另有`candidates` JSON、`selected_image_candidate_id`、`selected_video_candidate_id`。候选为`{id,title,kind,canvasId,nodeId,storageKey,content}`，每镜最多20、整计划1000；id在计划内唯一，同镜头不重复引用同一节点。storageKey存在时content空，否则仅HTTP/HTTPS直链；事务校验身份与图片/视频类型，采用ID须属于本镜同类型候选。候选结果为独立画布节点，文件仍复用原存储对象。
 
-`production_episodes.delivery`为`{originalGain,burnSubtitles,audioTracks,subtitles}`：originalGain为0～1，默认未配置时原声为1；audioTracks最多64项，每项为`{id,shotId,storageKey,label,startSeconds,trimStartSeconds,durationSeconds,gain}`，仅允许本人账号音频文件且单文件不超过64MiB，时间为有限非负秒数，使用时长为正，片中结束不超过300秒，源截取结束不超过3600秒，gain为0～1。subtitles最多500项，每项为`{id,shotId,startSeconds,endSeconds,text}`，结束须晚于开始且不超过300秒，text为非空最多500字。轨道/字幕ID在本集内唯一，非空shotId须属于本集。保存时与账号文件/计划同事务校验；已保存音轨引用阻止文件物理删除，移除引用不会删除文件。提交成片时进一步核对实际分集总长及源文件实际时长，冻结全部delivery内容。
+`production_episodes.delivery`为`{originalGain,burnSubtitles,audioTracks,subtitles,lockedTracks?}`：originalGain为0～1，默认未配置时原声为1；audioTracks最多64项，每项为`{id,role?,shotId,storageKey,label,startSeconds,trimStartSeconds,durationSeconds,gain}`，仅允许本人账号音频文件且单文件不超过64MiB，时间为有限非负秒数，使用时长为正，片中结束不超过300秒，源截取结束不超过3600秒，gain为0～1。subtitles最多500项，每项为`{id,shotId,startSeconds,endSeconds,text}`，结束须晚于开始且不超过300秒，text为非空最多500字。音轨 role 可为 dialogue/sfx/music；可选 lockedTracks 保存 main/dialogue/sfx/music/subtitle 中不重复的轨道名，作为编辑器锁定状态，不授予写入权限。轨道/字幕ID在本集内唯一，非空shotId须属于本集。保存时与账号文件/计划同事务校验；已保存音轨引用阻止文件物理删除，移除引用不会删除文件。提交成片时进一步核对实际分集总长及源文件实际时长，冻结全部delivery内容。
 
 `video_tasks`增加`canvas_id`索引及`retry_of/attempt`，普通请求、工作流和网关创建时记录明确画布归属；重试链由服务端写入。P2增加独立生产历史，原短期任务清理不删除它，不猜测回填更早任务。
 
@@ -88,9 +96,19 @@ fca 阶段曾部署 `fca04adc3709c4bdede7d7ea47b11313bdeb8ceb6`，此处保留�
 
 结算在团队→付款者锁顺序内以原快照退补；`accounted_hold`用于幂等调整预算占用，终态仅一次计入spent。待补扣保留实际欠费占用，新增批准继续受预算与余额检查。实际费用可以超过预扣或预算，因此预算不是硬封顶；个人画布自行发起的任务不进入这些预算表。撤销成员/共享不删除已经发生的任务和费用。普通用户响应从未包含prepared_request或供应商认证信息。
 
+### 统一多渠道模型接入（工作区实现，待验收）
+
+复用 `settings` 表的私有 JSON，不新增模型/渠道关系表。`private.channels[]` 保存独立渠道和服务端凭据；`private.modelAccess` 保存 `revision/enabled/models/defaults`。`models[]` 为 `{id,name,kind,channelId,upstreamModel,enabled,apiMode,credits,requestOptions,capabilities,video?}`；`defaults` 保存 text/image/video/audio 四类平台 ID。视频的能力/原价定义与售价策略分别位于发布项 `video.definition/video.policy`，不再从单一 `private.gateway` 发布新模型。
+
+统一接口事务内检查 revision 并更新普通渠道和发布项，保留独立维护的系统工作流渠道及其他配置。公开目录按启用渠道和已发布模型投影，不存供应商密钥；公开映射、默认和协议限制见[系统配置](system-settings.md)。请求、任务与账本中的模型标识为稳定平台 ID，真实上游型号仅用于服务端出站；同名上游不触发随机渠道选择。
+
+视频继续使用现有 `video_tasks.gateway_snapshot` 冻结实际绑定、能力和价格；修改/删除目录不改变已有任务。图片与音频执行捕获提交时的渠道配置，不将管理员后续变更用于同次执行。音频任务增加私有 `request_hash`（同账号请求幂等）和 `max_credits`（本次确认费用上限），二者不随任务 JSON 返回；停止先到时可保存取消墓碑，后到提交不得再次收费。
+
+本轮不做旧模型字段自动迁移、回退读取或历史任务/创作数据清理。新配置须由管理员明确填写并发布；未执行云端部署或生产 PostgreSQL 验收，临时库与自动测试不能代替部署备份及真实费用核对。
+
 ### Seedance 模型中间件与 Token 账务
 
-画布沿用`settings`、`video_tasks`、`credit_logs`、`users`，不新增画布账务表。`settings.private.gateway`保存连接配置、服务器密钥、同步目录和零售价策略；通用设置保存保留该配置，专用后台接口负责修改。对外配置隐藏密钥。
+画布沿用`settings`、`video_tasks`、`credit_logs`、`users`，不新增画布账务表。以下保留既有中间件、账务和历史部署说明；当前发布配置已改为上节 `private.channels` 与 `private.modelAccess`，不再通过单一 `private.gateway` 配置新模型。对外配置隐藏密钥。
 
 `video_tasks`网关字段包括`gateway_snapshot`（仅服务端，含接入与价格快照）、`gateway_request_hash`、`billing_status`、`reserved_credits`、`settled_credits`、`actual_tokens`。分项计费使用可空整数`actual_input_tokens`、`actual_output_tokens`：NULL表示未取得对应真实用量，0表示实际为零，不能互换。P5增加`billing_unit`（token/second/call）和可空整数`actual_units`（实际计费秒/成功次数）；没有数量不得推断为0。金额沿用decimal(20,2)。预扣和差额流水沿用ai_consume/ai_refund，related_id绑定同一任务；`reserved/pending_usage/pending_balance/settled/released`区分账务状态。网关任务不参与普通任务定时删除；账号存在未结算任务时阻止硬删除。
 
@@ -98,13 +116,15 @@ fca 阶段曾部署 `fca04adc3709c4bdede7d7ea47b11313bdeb8ceb6`，此处保留�
 
 P5快照另锁定`unit/quantitySource/variantId/reserveUnits`：按秒由已确认规则采用请求整数时长或响应整数时长；按次采用`successful_task`，成功计1次。所选规格、数量来源及单价跟随任务冻结；配置变更不能重解释在途任务的计费单位或实际数量。
 
-`settings.private.gateway.catalog[].pricing`包含`tokenMode`和`reserveInputTokens/reserveOutputTokens`；每个`tiers[]`按分辨率保存有/无参考视频各自的输入/输出价格，CNY/百万Token以整数分保存。平台`models[].tiers`保存对应算力/百万Token固定售价，或由原价、倍率与每元算力生成。参考视频档位与输入/输出是独立维度。
+当前发布项的 `video.definition.pricing` 包含 `tokenMode` 和 `reserveInputTokens/reserveOutputTokens`；每个 `tiers[]` 按分辨率保存有/无参考视频各自的输入/输出价格，CNY/百万Token以整数分保存。`video.policy.tiers` 保存对应算力/百万Token固定售价，或由原价、倍率与每元算力生成。参考视频档位与输入/输出是独立维度；既有任务保留原冻结结构。
 
 P5公开目录增加`variants[]`，每项含`id/name/referenceModes/generateAudio/capabilities/pricing`；`pricing.unit`为token/second/call，`per`分别为1000000或1，按秒/次价格为整数分/单位。平台固定售价档位以`variantId + resolution`定位，秒/次使用`withoutVideoCredits/withVideoCredits`；公开`sale.variants[]`保存各规格售价，`modelCosts.gateway`携带同一公开目录以便预览与报价核对。私有中间件`model_records.config_json`保存`routes[]`的`variantId/channelId/upstreamModel/adapter`，不向画布用户公开；没有新增模型规格关系表。新版本能力、价格、路由使用新revision，旧任务保存解析后的单一真实路由快照。
 
 独立中间件SQLite文件`/data/model-gateway.db`包含：`channels`（地址、路径、AES-GCM加密Key、启停）、`model_records`（模型/渠道ID、能力/价格JSON、启停）、`tasks`（唯一request_id、请求哈希、模型/渠道快照、上游任务ID、状态、实际Token、下次轮询时间）。`tasks.input_tokens/output_tokens`为可空整数，区分缺失和零；真实分项完整而上游未提供总数时可相加存入`total_tokens`，提供总数则必须一致。P5增加可空整数`tasks.units`，仅保存该任务冻结规则下的实际秒/次；缺失保持待核对，不能拿Token值替代。命名卷持久化；加密Key须随私有配置备份，不能丢弃或提交到Git。详见[gateway说明](../../gateway/README.md)。本轮P5已通过集中自动检查，当前部署为`production-2f21c20d254b`，渠道数量为0，真实渠道计价尚未联调。
 
 后端使用 GORM 管理数据库连接和表结构迁移。
+
+正式部署选择 PostgreSQL，本地开发仍可使用 SQLite；连接池、容器配置、备份与已有数据切换步骤见[PostgreSQL 部署](postgresql.md)。本轮只调整配置与任务中心 SQL 类型，未执行实际 PG 建库、迁移或生产切换，不把已有 SQLite 验收记录当作 PostgreSQL 验收结果。没有新增业务表。
 
 支持的存储驱动：
 
@@ -361,7 +381,7 @@ P5公开目录增加`variants[]`，每项含`id/name/referenceModes/generateAudi
 | `id` | string | 主键，本地任务 ID，优先使用上游 task ID |
 | `user_id` | string | 用户 ID |
 | `user_display_name` | string | 用户显示名 |
-| `model` | string | 模型名称 |
+| `model` | string | 平台模型 ID；既有记录不自动重写 |
 | `channel_id` | string | 模型渠道 ID |
 | `channel_name` | string | 模型渠道名称 |
 | `source` | string | 任务来源：`video-workbench`、`canvas`、`workflow` |
@@ -444,7 +464,7 @@ P5公开目录增加`variants[]`，每项含`id/name/referenceModes/generateAudi
 | `source` | string | 固定为 `canvas` |
 | `source_id` | string | 画布来源 ID |
 | `node_id` | string | 画布节点 ID |
-| `model` | string | 模型名称 |
+| `model` | string | 平台模型 ID；既有记录不自动重写 |
 | `channel_id` | string | 模型渠道 ID |
 | `workflow_ref` | text | 仅新工作流任务使用的渠道/条目精确引用；旧图片任务为空 |
 | `status` | string | 状态：`queued`、`processing`、`completed`、`failed` |
@@ -474,12 +494,14 @@ P5公开目录增加`variants[]`，每项含`id/name/referenceModes/generateAudi
 | `source` | string | 固定为 `canvas` |
 | `source_id` | string | 画布来源 ID |
 | `node_id` | string | 画布节点 ID |
-| `model` | string | 模型名称 |
+| `model` | string | 平台模型 ID；既有记录不自动重写 |
 | `channel_id` | string | 模型渠道 ID |
 | `workflow_ref` | text | 仅新工作流任务使用的渠道/条目精确引用；旧音频任务为空 |
 | `status` | string | 状态：`queued`、`processing`、`completed`、`failed` |
 | `progress` | number | 生成进度 |
 | `prompt` | text | 提示词 |
+| `request_hash` | string(64) | 同账号、请求 ID 与提交内容的幂等指纹；不随任务 JSON 返回 |
+| `max_credits` | nullable number | 本次用户确认的费用上限，调用前校验；不随任务 JSON 返回 |
 | `audio_url` | text | 完成后音频 URL |
 | `storage_key` | string | 存储对象 key |
 | `error` | text | 失败摘要 |
@@ -602,6 +624,7 @@ Bridge 持久化请求队列表。普通执行请求由服务端按设备分配�
 | `defaultImageModel` | string | 默认图片模型 |
 | `defaultVideoModel` | string | 默认视频模型 |
 | `defaultTextModel` | string | 默认文本模型 |
+| `defaultAudioModel` | string | 默认音频模型的平台 ID |
 | `systemPrompt` | string | 系统提示词 |
 | `allowCustomChannel` | bool | 当前二开固定关闭；个人模型渠道已停用 |
 | `allowUserRemoteChannel` | bool | 是否向普通用户开放平台模型；关闭后普通用户不能生成，管理员可继续测试平台渠道 |
@@ -610,9 +633,9 @@ Bridge 持久化请求队列表。普通执行请求由服务端按设备分配�
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `model` | string | 模型名称 |
-| `credits` | number | 普通渠道图片每张、视频每秒、文本和音频每次调用的算力点，工作流按次；视频小数秒向上取整，智能时长 `-1` 按15秒。网关`billingUnit=token`时为各档预扣额的最大值，仅用于概览，不能乘时长；生成使用专用报价 |
-| `billingUnit` | string | 网关为`token`，普通渠道沿用既有计价单位 |
+| `model` | string | 稳定平台模型 ID；工作流使用其既有标识 |
+| `credits` | number | 已发布文字/音频每次调用、图片按请求数量的固定算力价；视频为预扣概览，实际金额由规格与专用报价确定，不能统一乘时长 |
+| `billingUnit` | string | 固定发布模型为 `call`，视频按规则为 `token/second/call` |
 | `tokenMode` | string | 网关为`total_tokens`或`input_output_tokens` |
 | `reserveCredits` | number | 网关已发布各分辨率/参考视频档位的最大预扣概览，不是最终费用 |
 | `reserveTokens` | integer | 总量模式的预扣Token；分项模式不使用 |
@@ -634,6 +657,7 @@ Bridge 持久化请求队列表。普通执行请求由服务端按设备分配�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `channels` | object[] | 模型渠道配置列表 |
+| `modelAccess` | object | 统一发布项、四类默认模型、开放开关与保存版本 |
 | `promptSync` | object | GitHub 远程提示词定时同步配置 |
 | `auth` | object | 私有登录配置 |
 
@@ -641,13 +665,16 @@ Bridge 持久化请求队列表。普通执行请求由服务端按设备分配�
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `protocol` | string | 协议；原模型协议保持不变，另支持 `runninghub`、`comfyui` 工作流渠道 |
+| `id` | string | 独立渠道 ID，发布项精确绑定 |
+| `protocol` | string | 供应商协议及 `new-api/gateway`；`runninghub/comfyui` 工作流渠道由独立入口维护 |
 | `name` | string | 渠道名称 |
 | `baseUrl` | string | 渠道接口地址 |
 | `apiKey` | string | 渠道密钥 |
-| `models` | string[] | 渠道可用模型列表 |
-| `modelCapabilities` | object | 平台渠道手动设置的模型分类，键为模型名称，值为 `image`、`video`、`text`、`audio`；未设置的模型沿用系统识别。公开渠道只下发可用模型的分类 |
-| `weight` | number | 渠道权重，同一模型命中多个渠道时按权重随机 |
+| `models` | string[] | 从统一发布项生成的平台模型 ID 列表 |
+| `modelCapabilities` | object | 以平台 ID 为键的显式 `image/video/text/audio` 分类，按发布项生成 |
+| `weight` | number | 结构保留，统一发布渠道固定为 1，不参与同名型号随机选择 |
+| `mediaBaseUrl` | string | 视频本地参考素材访问地址；R2/S3 使用其存储配置 |
+| `parameterTranslation` | string | 服务端高级转译，按上游型号编写；仅允许无固定请求选项的 Images 图片或 Speech 音频发布 |
 | `enabled` | bool | 是否启用 |
 | `remark` | string | 备注 |
 | `uploadApiKey` | string | RunningHub 企业级素材上传 Key，仅私有设置保存 |
@@ -670,7 +697,7 @@ Bridge 持久化请求队列表。普通执行请求由服务端按设备分配�
 | `clientId` | string | Linux.do OAuth App Client ID |
 | `clientSecret` | string | Linux.do OAuth App Client Secret，后台返回时隐藏 |
 
-后端请求模型时，先按模型名筛选启用且包含该模型的渠道，再按 `weight` 加权随机选择一个渠道。
+后端按平台模型 ID 查已发布项，再解析唯一渠道和真实上游型号；指定渠道不一致、未发布或停用时拒绝，不改投其他渠道。公开 `channels` 增加 `modelNames/modelUpstreamModels/modelApiModes/modelRequestOptions/modelAccessCapabilities`，映射键均为平台 ID，不含供应商地址或凭据。
 
 RunningHub/ComfyUI 不加入上述普通模型筛选：系统工作流只下发已启用且已勾选条目的名称、ID 和用途；不会公开密钥、Bridge Token、字段映射或完整工作流 JSON。历史个人工作流配置可能仍保留在 `user_configs.model_config.workflowChannels`，当前调用入口已拒绝个人来源。
 

@@ -53,6 +53,8 @@ func serveParameterTranslation(w http.ResponseWriter, r *http.Request, body []by
 		Model string `json:"model"`
 	}
 	_ = json.Unmarshal(body, &request)
+	platformModel:=request.Model
+	if channel.PublishedModel!=nil{platformModel=channel.PublishedModel.ID}
 	var translation *service.ParameterTranslation
 	if err == nil {
 		translation, err = service.NewParameterTranslation(channel, request.Model, input.Variables)
@@ -70,18 +72,19 @@ func serveParameterTranslation(w http.ResponseWriter, r *http.Request, body []by
 	}
 	creditTask := service.TaskCreditFromContext(r.Context())
 	if credits > 0 || creditTask.ID != "" {
-		if err := service.ConsumeUserCredits(user.ID, request.Model, credits, path, creditTask); err != nil {
+		if err := service.ConsumeUserCredits(user.ID, platformModel, credits, path, creditTask); err != nil {
 			FailError(w, err)
 			return true
 		}
 	}
-	logContext := aiLogContext{StartedAt: startedAt, Endpoint: path, Method: http.MethodPost, Model: request.Model, Channel: channel, UserID: user.ID, UserDisplayName: firstNonEmpty(user.DisplayName, user.Username), Credits: credits, RequestBody: summarizeAIRequest(body, "application/json")}
+	channel=translation.SelectDispatchKey()
+	logContext := aiLogContext{StartedAt: startedAt, Endpoint: path, Method: http.MethodPost, Model: platformModel, UpstreamModel:request.Model, Channel: channel, UserID: user.ID, UserDisplayName: firstNonEmpty(user.DisplayName, user.Username), Credits: credits, RequestBody: summarizeAIRequest(body, "application/json")}
 	onProgress, _ := r.Context().Value(parameterTranslationProgressKey{}).(func(int))
 	result, err := translation.Execute(r.Context(), input.Kind, onProgress)
 	logContext = parameterTranslationLog(logContext, translation)
 	if err != nil {
 		if credits > 0 && (r.Header.Get("X-Canvas-Node-Request") != "true" || r.Context().Err() == nil) {
-			_ = service.RefundUserCredits(user.ID, request.Model, credits, path, creditTask.LedgerID())
+			_ = service.RefundUserCredits(user.ID, platformModel, credits, path, creditTask.LedgerID())
 		}
 		saveAIProxyLog(logContext, result.StatusCode, result.ResponseBody, err.Error())
 		Fail(w, err.Error())

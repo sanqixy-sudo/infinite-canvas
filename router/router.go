@@ -226,9 +226,10 @@ func New() *gin.Engine {
 	api.POST("/admin/login", gin.WrapF(handler.AdminLogin))
 
 	admin := api.Group("/admin", middleware.AdminAuth)
-	admin.GET("/model-gateway", gin.WrapF(handler.AdminGatewaySettings))
-	admin.PUT("/model-gateway", gin.WrapF(handler.AdminGatewaySettings))
-	admin.POST("/model-gateway/sync", gin.WrapF(handler.AdminSyncGatewayModels))
+	admin.GET("/model-access", gin.WrapF(handler.AdminModelAccess))
+	admin.PUT("/model-access", gin.WrapF(handler.AdminModelAccess))
+	admin.POST("/model-access/channel-catalog", gin.WrapF(handler.AdminModelAccessChannelCatalog))
+	admin.POST("/model-access/channel-test", gin.WrapF(handler.AdminModelAccessChannelTest))
 	admin.GET("/commerce/settings", gin.WrapF(handler.AdminCommerceSettings))
 	admin.POST("/commerce/settings", gin.WrapF(handler.AdminSaveCommerceSettings))
 	admin.GET("/purchase-orders", gin.WrapF(handler.AdminPurchaseOrders))

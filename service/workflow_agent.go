@@ -37,13 +37,8 @@ func DraftCreativeWorkflow(ctx context.Context, request WorkflowAgentDraftReques
 		return WorkflowAgentDraftResponse{}, err
 	}
 
-	credits, err := ModelCost(modelName)
-	if err != nil {
-		return WorkflowAgentDraftResponse{}, err
-	}
-	if err := ConsumeUserCredits(user.ID, modelName, credits, "/workflows/agent-draft"); err != nil {
-		return WorkflowAgentDraftResponse{}, err
-	}
+	if channel.PublishedModel.Kind!="text"{return WorkflowAgentDraftResponse{},publishedModelError("工作流助手须选择文字模型")}
+	credits:=channel.PublishedModel.Credits
 	refundCredits := func() {
 		if err := RefundUserCredits(user.ID, modelName, credits, "/workflows/agent-draft"); err != nil {
 			log.Printf("workflow agent refund credits failed: user=%s model=%s credits=%g err=%v", user.ID, modelName, credits, err)
@@ -57,11 +52,19 @@ func DraftCreativeWorkflow(ctx context.Context, request WorkflowAgentDraftReques
 		"temperature": 0.2,
 	})
 	upstreamPath := "/chat/completions"
-	if IsGeminiChannel(channel) {
-		body = GeminiMessagesRequestBody(modelName, messages)
-		body, _ = StripGeminiModelField(body, "application/json")
-		upstreamPath = GeminiModelActionPath(modelName, "generateContent")
+	if channel.PublishedModel.APIMode=="responses"{
+		for _,message:=range messages{if parts,ok:=message["content"].([]map[string]any);ok{for _,part:=range parts{switch part["type"]{case "text":part["type"]="input_text";case "image_url":part["type"]="input_image";if image,ok:=part["image_url"].(map[string]string);ok{part["image_url"]=image["url"]}}}}}
+		body,_=json.Marshal(map[string]any{"model":modelName,"input":messages});upstreamPath="/responses"
 	}
+	body,_,upstreamModel,err:=PreparePublishedModelRequest(channel,upstreamPath,body,"application/json");if err!=nil{return WorkflowAgentDraftResponse{},err}
+	if IsGeminiChannel(channel) {
+		body = GeminiMessagesRequestBody(upstreamModel, messages)
+		body,_,_,err=PreparePublishedModelRequest(channel,"/chat/completions",body,"application/json");if err!=nil{return WorkflowAgentDraftResponse{},err}
+		body, _ = StripGeminiModelField(body, "application/json")
+		upstreamPath = GeminiModelActionPath(upstreamModel, "generateContent")
+	}
+	if err := ConsumeUserCredits(user.ID, modelName, credits, "/workflows/agent-draft"); err != nil { return WorkflowAgentDraftResponse{}, err }
+	channel=SelectModelChannelDispatch(channel)
 	requestLogBody := string(body)
 	if IsGeminiChannel(channel) && len(request.References) > 0 {
 		requestLogBody = "[redacted Gemini workflow request]"
@@ -122,7 +125,7 @@ func DraftCreativeWorkflow(ctx context.Context, request WorkflowAgentDraftReques
 		return WorkflowAgentDraftResponse{}, readChannelError(string(responseBody), "工作流 Agent 请求失败")
 	}
 
-	content := extractChatMessage(string(responseBody))
+	content := publishedWorkflowText(responseBody)
 	if IsGeminiChannel(channel) {
 		content = GeminiResponseText(responseBody)
 	}
@@ -173,21 +176,16 @@ func workflowDraftModel(modelName string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	normalized := normalizeSettings(settings)
-	if strings.TrimSpace(normalized.Public.ModelChannel.DefaultTextModel) != "" {
-		return strings.TrimSpace(normalized.Public.ModelChannel.DefaultTextModel), nil
-	}
-	if strings.TrimSpace(normalized.Public.ModelChannel.DefaultModel) != "" {
-		return strings.TrimSpace(normalized.Public.ModelChannel.DefaultModel), nil
-	}
-	for _, channel := range normalized.Private.Channels {
-		for _, model := range channel.Models {
-			if strings.TrimSpace(model) != "" {
-				return strings.TrimSpace(model), nil
-			}
-		}
-	}
+	if id:=settings.Private.ModelAccess.Defaults.Text;id!=""{return id,nil}
 	return "", safeMessageError{message: "请先配置文本模型"}
+}
+
+func publishedWorkflowText(body []byte)string{
+	var response struct{OutputText string `json:"output_text"`;Output []struct{Content []struct{Type string `json:"type"`;Text string `json:"text"`} `json:"content"`} `json:"output"`}
+	if json.Unmarshal(body,&response)==nil{if response.OutputText!=""{return response.OutputText};var result strings.Builder;for _,item:=range response.Output{for _,part:=range item.Content{if part.Type=="output_text"{result.WriteString(part.Text)}}};if result.Len()>0{return result.String()};return extractChatMessage(string(body))}
+	var result strings.Builder
+	for _,line:=range strings.Split(string(body),"\n"){if !strings.HasPrefix(line,"data:"){continue};var event struct{Type string `json:"type"`;Delta string `json:"delta"`;Choices []struct{Delta struct{Content string `json:"content"`} `json:"delta"`} `json:"choices"`};if json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(line,"data:"))),&event)!=nil{continue};if event.Type=="response.output_text.delta"{result.WriteString(event.Delta)};for _,choice:=range event.Choices{result.WriteString(choice.Delta.Content)}}
+	return result.String()
 }
 
 func workflowDraftChannel(request WorkflowAgentDraftRequest, modelName string) (model.ModelChannel, error) {

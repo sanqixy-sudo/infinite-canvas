@@ -22,6 +22,9 @@ import { readProductionDeliveryMedia } from "./production-delivery-media";
 import { appendProductionBreakdown, type ProductionBreakdownDraft } from "../../../utils/production-breakdown";
 import { bindImportedProduction } from "../../../utils/canvas-transfer";
 import { projectDefaultModelWarnings } from "../../../utils/workspace-settings";
+import { enforceTimelineLocks } from "../../../utils/reveric-timeline";
+import { syncScreenplays } from "../../../utils/reveric-screenplay";
+import { applyProductionWriting, validateProductionStory, type ProductionWritingDraft } from "../../../utils/production-story";
 
 type Draft = { document: ProductionDocument; dirty: boolean };
 const documentCanvasIds = (value: ProductionDocument) => [...value.assets.flatMap((asset) => asset.references.map((ref) => ref.canvasId)), ...value.shots.flatMap((shot) => [shot.canvasId, ...shot.candidates.map((candidate) => candidate.canvasId)])].filter(Boolean);
@@ -110,7 +113,8 @@ export function useProduction(workspaceId: string) {
     const edit = (update: (value: ProductionDocument) => ProductionDocument) => {
         if (!sessionCurrent() || documentScope.current !== scope || busyRef.current || !currentDocument.current) return false;
         try {
-            const next = update(currentDocument.current);
+            const next = syncScreenplays(update(currentDocument.current));
+            enforceTimelineLocks(currentDocument.current, next);
             if (next.episodes.length > 100 || next.scenes.length > 500 || next.shots.length > 500 || next.assets.length > 200) throw new Error("每份制作计划最多 100 集、500 个场次、500 个镜头和 200 个资产。");
             apply(next, true); setError(""); setNotice("");
             return true;
@@ -141,6 +145,8 @@ export function useProduction(workspaceId: string) {
         }
     };
     const saveDocument = async (value: ProductionDocument, sync = true) => {
+        validateProductionStory(value);
+        if (new TextEncoder().encode(JSON.stringify(value)).byteLength > 4 * 1024 * 1024) throw new Error("作品超过 4 MiB，请先导出小说或完整项目包，再精简历史版本或拆分项目");
         const ids = documentCanvasIds(value);
         if (sync) await syncCanvases(ids);
         let next = value;
@@ -381,5 +387,12 @@ export function useProduction(workspaceId: string) {
         currentDocument.current = null; setDocument(null); setDirty(false);
         return true;
     });
-    return { document: documentScope.current === scope && document?.workspaceId === workspaceId ? document : null, dirty, loading, busy, error, notice, root, canvases, edit, create, save, applyBreakdown, commitAsset, importAssetReference, placeShot, placeShots, addCandidate, archiveCandidate, syncShotText, discardDraft, remove, isCurrent: sessionCurrent, retry: () => setReload((value) => value + 1) };
+    const applyWriting = (draft: ProductionWritingDraft) => run(async () => {
+        if (!currentDocument.current) throw new Error("作品已关闭");
+        const next = applyProductionWriting(currentDocument.current, draft);
+        await cache({ document: next, dirty: true }); assertSession();
+        apply(next, true); setNotice("创作草稿已采用并保存在本机，请保存计划同步到账号。");
+        return true;
+    });
+    return { document: documentScope.current === scope && document?.workspaceId === workspaceId ? document : null, dirty, loading, busy, error, notice, root, canvases, edit, create, save, applyBreakdown, applyWriting, commitAsset, importAssetReference, placeShot, placeShots, addCandidate, archiveCandidate, syncShotText, discardDraft, remove, isCurrent: sessionCurrent, retry: () => setReload((value) => value + 1) };
 }

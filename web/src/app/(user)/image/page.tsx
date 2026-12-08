@@ -2896,6 +2896,8 @@ function imageTaskChannelId(task?: CanvasImageTask | null) {
 }
 
 function resolveImageChannelId(config: AiConfig, model: string, ...preferredIds: Array<string | undefined>) {
+    const selected = preferredIds.find((id) => id?.trim());
+    if (config.channelMode === "remote" && selected) return selected.trim();
     const channels = config.channelMode === "remote"
         ? config.publicChannels.map((channel) => ({ id: channel.id || "", models: channel.models || [] }))
         : normalizeLocalChannels(config).map((channel) => ({ id: channel.id, models: channel.models }));

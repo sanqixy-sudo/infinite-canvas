@@ -56,6 +56,8 @@ export function getAntThemeConfig(dark: boolean): ThemeConfig {
         token: {
             colorPrimary: color.primary,
             colorInfo: color.primary,
+            colorInfoBg: color.selectActiveBg,
+            colorInfoBorder: color.border,
             colorLink: color.primary,
             colorLinkHover: color.primaryHover,
             colorLinkActive: color.primary,

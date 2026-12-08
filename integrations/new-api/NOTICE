@@ -7,4 +7,14 @@ API contract: https://github.com/QuantumNous/new-api-plugins/blob/main/docs/plug
 The Xiaomeng adaptation supports four NewToken Seedance models within the
 fixed 720x1280 portrait account group, applies strict total-token or separate input/output
 accounting, persists the submitted billing mode, preserves pending usage
-responses, and exposes separate native routes.
+responses, and exposes separate native routes. Version 0.3.0 also implements
+the host-owned openai_video protocol for the Xiaomeng canvas JSON contract,
+preserving typed media references and separate generation/billing status.
+Version 0.3.1 adds the required output artifact listing and credentialless
+GET/HEAD content hooks, validated with the official v1.0.0-rc.47 host.
+
+The separate xiaomeng-suanli-seedance/0.1.0 and 0.1.1 plugins are original Xiaomeng
+adapters for Suanli's documented /v1/videos task API and New's public plugin
+contract, also distributed under Apache-2.0. They do not copy the Doubao
+pricing tables or replace the NewToken plugin above. Version 0.1.1 adds the
+required output artifact hooks and fixes native-route model mapping context.

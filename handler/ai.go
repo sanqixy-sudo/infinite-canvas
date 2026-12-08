@@ -68,7 +68,7 @@ func AIResponses(w http.ResponseWriter, r *http.Request) {
 }
 
 func AIVideos(w http.ResponseWriter, r *http.Request) {
-	proxyAIVideoTaskRequest(w, r)
+	Fail(w,"请通过已发布视频模型的报价和任务入口生成")
 }
 
 func AIVideo(w http.ResponseWriter, r *http.Request, id string) {
@@ -122,17 +122,19 @@ func proxyAIGetRequest(w http.ResponseWriter, r *http.Request, path string) {
 		failAIChannelSelect(w, err, "AI 接口请求失败")
 		return
 	}
-	upstreamPath := resolveAIProxyPath(channel, modelName, path)
-	request, err := http.NewRequest(http.MethodGet, resolveAIProxyURL(channel, modelName, upstreamPath), nil)
+	upstreamModel:=channel.PublishedModel.UpstreamModel
+	if strings.HasPrefix(path,"/tts/voices?"){if channel.PublishedModel.Kind!="audio"{Fail(w,"请选择音频模型");return};path="/tts/voices?model="+url.QueryEscape(upstreamModel)}
+	upstreamPath := resolveAIProxyPath(channel, upstreamModel, path)
+	request, err := http.NewRequest(http.MethodGet, resolveAIProxyURL(channel, upstreamModel, upstreamPath), nil)
 	if err != nil {
 		Fail(w, "AI 接口请求失败")
 		return
 	}
 	service.SetModelChannelAuthHeader(request, channel)
-	copyAIResponse(w, request, channel, aiLogContext{StartedAt: startedAt, Endpoint: path, Method: http.MethodGet, Model: modelName, Channel: channel, UserID: user.ID, UserDisplayName: firstNonEmpty(user.DisplayName, user.Username), RequestBody: summarizeQueryParams(r.URL.Query())}, nil)
+	copyAIResponse(w, request, channel, aiLogContext{StartedAt: startedAt, Endpoint: path, Method: http.MethodGet, Model: modelName, UpstreamModel:upstreamModel,Channel: channel, UserID: user.ID, UserDisplayName: firstNonEmpty(user.DisplayName, user.Username), RequestBody: summarizeQueryParams(r.URL.Query())}, nil)
 }
 
-func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
+func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string, frozen ...model.ModelChannel) {
 	startedAt := time.Now()
 	body, contentType, modelName, err := readAIRequest(r)
 	if err != nil {
@@ -146,19 +148,17 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 		return
 	}
 	channel, userChannelID, err := selectAIRequestChannel(user, modelName, r.Header.Get("X-Model-Channel-ID"), r.Header.Get(userModelChannelHeader), true)
+	if len(frozen)>0&&frozen[0].PublishedModel!=nil&&frozen[0].PublishedModel.ID==modelName{channel=frozen[0];userChannelID="";err=nil}
 	if err != nil {
 		log.Printf("AI proxy select channel failed: model=%s err=%v", modelName, err)
 		failAIChannelSelect(w, err, "AI 接口请求失败")
 		return
 	}
+	body,contentType,upstreamModel,err:=service.PreparePublishedModelRequest(channel,path,body,contentType)
+	if err!=nil{FailError(w,err);return}
 	credits := 0.0
 	if userChannelID == "" {
-		credits, err = service.ModelCost(modelName)
-		if err != nil {
-			log.Printf("AI proxy read model cost failed: model=%s err=%v", modelName, err)
-			Fail(w, "AI 接口请求失败")
-			return
-		}
+		credits=channel.PublishedModel.Credits
 		count, countErr := readAIRequestCount(body, contentType, false)
 		if countErr != nil {
 			Fail(w, countErr.Error())
@@ -170,9 +170,9 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 	if serveParameterTranslation(w, r, body, path, channel, user, credits, startedAt) {
 		return
 	}
-	upstreamPath := resolveAIProxyPath(channel, modelName, path)
+	upstreamPath := resolveAIProxyPath(channel, upstreamModel, path)
 	prepared, _, err := prepareAIProtocolRequest(aiProtocolRequest{
-		mode: aiProtocolProxyRequest, body: body, contentType: contentType, modelName: modelName,
+		mode: aiProtocolProxyRequest, body: body, contentType: contentType, modelName: upstreamModel,
 		channel: channel, endpoint: path, path: upstreamPath,
 	})
 	if err != nil {
@@ -198,7 +198,6 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 		Fail(w, "AI 接口请求失败")
 		return
 	}
-	service.SetModelChannelAuthHeader(request, channel)
 	if contentType != "" {
 		request.Header.Set("Content-Type", contentType)
 	}
@@ -209,7 +208,10 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 			return
 		}
 	}
+	channel=service.SelectModelChannelDispatch(channel)
+	service.SetModelChannelAuthHeader(request, channel)
 	copyAIResponse(w, request, channel, aiLogContext{
+		UpstreamModel: upstreamModel,
 		StartedAt:       startedAt,
 		Endpoint:        path,
 		Method:          http.MethodPost,
@@ -236,6 +238,7 @@ func geminiStreamRequested(body []byte) bool {
 }
 
 type aiLogContext struct {
+	UpstreamModel string
 	StartedAt       time.Time
 	Endpoint        string
 	Method          string

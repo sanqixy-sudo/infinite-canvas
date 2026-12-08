@@ -7,6 +7,7 @@ import { Button, ConfigProvider } from "antd";
 
 import { AudioSettingsPanel, type AudioSettingKey } from "@/components/audio-settings-panel";
 import { isAutoDLConfig } from "@/lib/autodl";
+import { modelNameForConfig } from "@/lib/model-access";
 import { audioFormatLabel, audioSpeedLabel, audioVoiceLabel, glmTtsVoiceLabel, isGlmTtsModel, normalizeGlmTtsFormat, normalizeGlmTtsSpeed } from "@/lib/audio-generation";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { isGrok2APITtsConfig, normalizeGrokTtsFormat, normalizeGrokTtsLanguage, normalizeGrokTtsSpeed } from "@/lib/grok-tts";
@@ -103,7 +104,7 @@ function AudioSettingsPortal({ positionStyle, panelRef, theme, config, onConfigC
         <div ref={panelRef} data-canvas-no-zoom className="canvas-image-settings-popover thin-scrollbar overscroll-contain" style={style} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
             <div className="space-y-3">
                 <div className="text-sm font-semibold">音频设置</div>
-                {isMimoVoiceCloneModel(model) || isAutoDLConfig(config, model) ? (
+                {isMimoVoiceCloneModel(modelNameForConfig(config, model)) || isAutoDLConfig(config, model) ? (
                     <ResourceSinglePicker
                         label="参考音频"
                         value={cloneAudioNodeId}
@@ -128,13 +129,14 @@ function validCloneAudioNodeId(value: string | undefined, options: CanvasVideoRe
 
 function audioSettingsSummary(config: AiConfig, cloneAudioNodeId: string, audioOptions: CanvasVideoResourceOption[]) {
     const model = config.model || config.audioModel || "";
-    if (isGeminiTtsModel(model) && isGeminiConfig(config, model)) return normalizeGeminiTtsVoice(config.geminiTtsVoice);
-    if (isGlmTtsModel(model)) return `${glmTtsVoiceLabel(config.glmTtsVoice)} · ${normalizeGlmTtsFormat(config.glmTtsFormat).toUpperCase()} · ${normalizeGlmTtsSpeed(config.glmTtsSpeed)}x`;
+    const upstreamModel = modelNameForConfig(config, model);
+    if (isGeminiTtsModel(upstreamModel) && isGeminiConfig(config, model)) return normalizeGeminiTtsVoice(config.geminiTtsVoice);
+    if (isGlmTtsModel(upstreamModel)) return `${glmTtsVoiceLabel(config.glmTtsVoice)} · ${normalizeGlmTtsFormat(config.glmTtsFormat).toUpperCase()} · ${normalizeGlmTtsSpeed(config.glmTtsSpeed)}x`;
     if (isGrok2APITtsConfig(config, model)) return `${config.grokTtsVoice || "eve"} · ${normalizeGrokTtsLanguage(config.grokTtsLanguage)} · ${normalizeGrokTtsFormat(config.grokTtsFormat).toUpperCase()} · ${normalizeGrokTtsSpeed(config.grokTtsSpeed)}x`;
-    if (!isMimoTtsModel(model)) return `${audioVoiceLabel(config.audioVoice)} · ${audioFormatLabel(config.audioFormat)} · ${audioSpeedLabel(config.audioSpeed)}`;
+    if (!isMimoTtsModel(upstreamModel)) return `${audioVoiceLabel(config.audioVoice)} · ${audioFormatLabel(config.audioFormat)} · ${audioSpeedLabel(config.audioSpeed)}`;
     const format = normalizeMimoTtsFormat(config.mimoTtsFormat).toUpperCase();
-    if (isMimoPresetTtsModel(model)) return `${mimoTtsVoiceLabel(config.mimoTtsVoice)} · ${format}`;
-    if (isMimoVoiceDesignModel(model)) return `音色设计 · ${format}`;
-    if (isMimoVoiceCloneModel(model)) return `${audioOptions.find((item) => item.nodeId === cloneAudioNodeId)?.label || "参考音频"} · ${format}`;
+    if (isMimoPresetTtsModel(upstreamModel)) return `${mimoTtsVoiceLabel(config.mimoTtsVoice)} · ${format}`;
+    if (isMimoVoiceDesignModel(upstreamModel)) return `音色设计 · ${format}`;
+    if (isMimoVoiceCloneModel(upstreamModel)) return `${audioOptions.find((item) => item.nodeId === cloneAudioNodeId)?.label || "参考音频"} · ${format}`;
     return format;
 }

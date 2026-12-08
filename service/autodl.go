@@ -10,7 +10,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -94,12 +93,14 @@ func CurrentUserAutoDLWorkflows(ctx context.Context, channelID, workflowID strin
 	if err != nil {
 		return nil, err
 	}
-	channel, allowed, err := selectAutoDLMetadataChannel(settings, channelID, workflowID, user.Role != model.UserRoleAdmin)
+	channel, allowed, err := selectAutoDLMetadataChannel(settings, channelID, workflowID)
 	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(workflowID) != "" {
-		return AutoDLWorkflowDetail(channel.BaseURL, workflowID)
+		workflow,err:=AutoDLWorkflowDetail(channel.BaseURL,allowed[0].UpstreamModel)
+		workflow.UUID=allowed[0].ID
+		return workflow,err
 	}
 	if len(allowed) == 0 {
 		return []AutoDLWorkflow{}, nil
@@ -109,24 +110,17 @@ func CurrentUserAutoDLWorkflows(ctx context.Context, channelID, workflowID strin
 		return nil, err
 	}
 	result := make([]AutoDLWorkflow, 0, len(workflows))
-	for _, workflow := range workflows {
-		if slices.Contains(allowed, workflow.UUID) {
-			result = append(result, workflow)
-		}
-	}
+	for _,published:=range allowed{for _,workflow:=range workflows{if workflow.UUID==published.UpstreamModel{workflow.UUID=published.ID;result=append(result,workflow);break}}}
 	return result, nil
 }
 
-func selectAutoDLMetadataChannel(settings model.Settings, channelID, workflowID string, publicOnly bool) (model.ModelChannel, []string, error) {
-	for _, channel := range normalizePrivateSetting(settings.Private).Channels {
+func selectAutoDLMetadataChannel(settings model.Settings, channelID, workflowID string) (model.ModelChannel, []model.PublishedModel, error) {
+	for _, channel := range settings.Private.Channels {
 		if channel.ID != strings.TrimSpace(channelID) || !channel.Enabled || !IsAutoDLChannel(channel) {
 			continue
 		}
-		allowed := channel.Models
-		if publicOnly {
-			allowed = filterEnabledModels(settings.Public.ModelChannel.AvailableModels, channel.Models)
-		}
-		if strings.TrimSpace(workflowID) != "" && !slices.Contains(allowed, strings.TrimSpace(workflowID)) {
+		allowed:=[]model.PublishedModel{};for _,m:=range settings.Private.ModelAccess.Models{if m.Enabled&&m.ChannelID==channel.ID&&(workflowID==""||m.ID==workflowID){allowed=append(allowed,m)}}
+		if workflowID != "" && len(allowed)==0 {
 			return model.ModelChannel{}, nil, errors.New("模型未开放")
 		}
 		return channel, allowed, nil

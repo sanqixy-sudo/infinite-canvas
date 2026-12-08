@@ -1,5 +1,7 @@
 "use client";
 
+import { modelNameForConfig } from "@/lib/model-access";
+
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import localforage from "localforage";
@@ -48,7 +50,7 @@ export default function AudioPage() {
     const config = { ...effective, model: effective.audioModel, activeChannelId: effective.audioChannelId || effective.activeChannelId };
     const price = requestCreditCost({ channelMode: config.channelMode, modelCosts: costs, model: config.model });
     const insufficient = config.channelMode === "remote" && price !== null && Boolean(user && user.credits < price);
-    const needsReference = isMimoVoiceCloneModel(config.model) || isAutoDLConfig(config, config.model);
+    const needsReference = isMimoVoiceCloneModel(modelNameForConfig(config)) || isAutoDLConfig(config, config.model);
     const results = assets.filter((asset) => asset.kind === "audio" && asset.metadata?.source === "audio-workbench").slice(0, 20);
     const busy = submitting || Boolean(pending);
 
@@ -122,7 +124,7 @@ export default function AudioPage() {
                 <section className="min-w-0 space-y-5 rounded-xl border border-border bg-card p-5" aria-label="音频生成设置">
                     <div className="flex items-center justify-between"><h2 className="text-sm font-medium">模型与声音</h2><button type="button" onClick={() => openConfig(false)} aria-label="打开创作设置" className="rounded-md p-2 text-muted-foreground hover:bg-muted"><Settings2 className="size-4" /></button></div>
                     <ModelPicker config={config} value={config.model} channelId={config.audioChannelId} capability="audio" fullWidth onMissingConfig={() => openConfig(false)} onChange={(model, channelId) => { updateConfig("audioModel", model); if (channelId) updateConfig("audioChannelId", channelId); }} />
-                    {!config.model || !isConfigReady(config, config.model) ? <p className="text-xs leading-5 text-muted-foreground">请选择可用音频模型。<Link href="/models" className="underline underline-offset-4">查看平台模型与价格</Link>，或在创作设置配置自有渠道。</p> : <AudioSettingsPanel config={config} onConfigChange={(key, value) => updateConfig(key, value)} theme={canvasThemes[theme]} showTitle={false} className="space-y-4" />}
+                    {!config.model || !isConfigReady(config, config.model) ? <p className="text-xs leading-5 text-muted-foreground">请选择可用音频模型。<Link href="/models" className="underline underline-offset-4">查看平台模型与价格</Link>，由管理员在模型接入中配置渠道。</p> : <AudioSettingsPanel config={config} onConfigChange={(key, value) => updateConfig(key, value)} theme={canvasThemes[theme]} showTitle={false} className="space-y-4" />}
                     {needsReference ? <p className="text-xs leading-5 text-muted-foreground">此模型需要参考音频，请在<Link href="/canvas" className="mx-1 underline underline-offset-4">项目画布</Link>连接音频节点后使用。</p> : null}
                 </section>
                 <div className="min-w-0 space-y-6">

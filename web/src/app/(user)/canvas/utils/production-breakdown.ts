@@ -14,6 +14,7 @@ export function productionBreakdownSource(document: ProductionDocument, episodeI
     return JSON.stringify({
         projectId: document.id, workspaceId: document.workspaceId,
         synopsis: document.synopsis, styleGuide: document.styleGuide,
+        story: document.story && { outline: document.story.outline, world: document.story.world, rules: document.story.rules, state: document.story.state, notes: document.story.notes, relations: document.story.relations },
         episode: { id: episode.id, title: episode.title, script: episode.script },
         scenes: document.scenes.filter((item) => item.episodeId === episodeId).map(({ id, title, description }) => ({ id, title, description })),
         assets: document.assets.map(({ id, kind, title, description }) => ({ id, kind, title, description })),

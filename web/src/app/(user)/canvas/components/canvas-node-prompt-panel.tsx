@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowUp, LoaderCircle, Maximize2, Square } from "lucide-react";
+import { ArrowUp, LoaderCircle, Maximize2, Pause, Square } from "lucide-react";
 import { Button, Modal, Tooltip } from "antd";
 
 import { ModelPicker } from "@/components/model-picker";
@@ -22,6 +22,7 @@ import { CanvasVideoSettingsPopover, type CanvasVideoFrameOption, type CanvasVid
 import { CanvasNodeType, type CanvasGenerationMode, type CanvasNodeData, type CanvasNodeMetadata } from "../types";
 import { PANORAMA_IMAGE_SIZE, isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
 import type { CanvasResourceReference } from "../utils/canvas-resource-references";
+import { canvasVideoTaskNeedsReview } from "../utils/canvas-video-task-state";
 
 export type { CanvasVideoFrameOption };
 
@@ -57,10 +58,12 @@ export function CanvasNodePromptPanel({ node, isRunning, onPromptChange, onConfi
     const mediaLoading = (isCanvasImageNodeType(node.type) || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio) && node.metadata?.status === "loading";
     const isStopping = node.metadata?.status === "stopping";
     const stopFailed = isStopping && Boolean(node.metadata?.errorDetails);
-    const gatewaySubmitted = node.metadata?.channelId === "model-gateway" && (node.metadata?.taskBackend === "account" || node.metadata?.videoTaskId?.startsWith("gateway_"));
-    const canStop = !gatewaySubmitted && Boolean(node.metadata?.clientTaskId) && !node.metadata?.isBatchRoot && (mediaLoading || stopFailed);
+    const gatewaySubmitted = Boolean(node.metadata?.videoTaskId?.startsWith("gateway_") || gateway && node.metadata?.taskBackend === "account");
+    const needsReview = node.type === CanvasNodeType.Video && canvasVideoTaskNeedsReview(node.metadata);
+    const reviewNotice = `任务待核对，${typeof node.metadata?.reservedCredits === "number" ? `已保留预扣 ${node.metadata.reservedCredits.toLocaleString()} 算力点` : "预扣已保留"}；请联系管理员核对原任务，不要重复生成。`;
+    const canStop = !needsReview && !gatewaySubmitted && Boolean(node.metadata?.clientTaskId) && !node.metadata?.isBatchRoot && (mediaLoading || stopFailed);
     const generating = (isRunning && node.metadata?.status !== "stopped") || mediaLoading;
-    const showStop = canStop || (isStopping && !gatewaySubmitted);
+    const showStop = !needsReview && (canStop || (isStopping && !gatewaySubmitted));
     const hasTextContent = node.type === CanvasNodeType.Text && Boolean(node.metadata?.content?.trim());
     const hasImageContent = isCanvasImageNodeType(node.type) && Boolean(node.metadata?.content);
     const sourcePrompt = isPanorama ? node.metadata?.panoramaSourcePrompt || "" : node.metadata?.prompt || "";
@@ -95,7 +98,7 @@ export function CanvasNodePromptPanel({ node, isRunning, onPromptChange, onConfi
     return (
         <div
             data-canvas-no-zoom
-            className="rounded-2xl border p-3 shadow-2xl backdrop-blur"
+            className="min-w-0 rounded-2xl border p-3 shadow-2xl backdrop-blur"
             style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
             onMouseDown={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
@@ -103,7 +106,7 @@ export function CanvasNodePromptPanel({ node, isRunning, onPromptChange, onConfi
         >
             <CanvasNodeReferenceBar nodeId={node.id} connectedNodes={connectedNodes} onDisconnect={onDisconnectReference} onStartSelection={onStartReferenceSelection} />
             {inputLimitError ? <p role="alert" className="mb-2 text-xs leading-5" style={{ color: theme.node.text }}>{inputLimitError}。请调整连线后再生成。</p> : null}
-            {gatewaySubmitted && generating ? <p className="mb-2 text-xs leading-5" style={{ color: theme.node.text }}>任务已提交，无法取消；后台会继续生成并按实际用量结算。</p> : null}
+            {needsReview || gatewaySubmitted && generating ? <p className="mb-2 break-words text-xs leading-5" style={{ color: theme.node.text }}>{needsReview ? reviewNotice : "任务已提交，无法取消；后台会继续生成并按实际用量结算。"}</p> : null}
             <CanvasPromptChipInput
                 value={prompt}
                 references={mentionReferences}
@@ -114,8 +117,8 @@ export function CanvasNodePromptPanel({ node, isRunning, onPromptChange, onConfi
                 placeholder={isPanorama ? "描述想生成的全景，或上传/连接图片作为参考" : promptPlaceholder(mode, hasImageContent, hasTextContent)}
             />
 
-            <div className="mt-2 flex min-w-0 items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2">
+            <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2">
+                <div className="contents">
                     <Tooltip title="放大编辑">
                         <Button type="text" className="!h-8 !w-8 !min-w-8 shrink-0 !rounded-full !bg-transparent !p-0" style={{ color: theme.node.text }} icon={<Maximize2 className="size-3.5" />} onClick={() => setExpanded(true)} aria-label="放大编辑" />
                     </Tooltip>
@@ -144,7 +147,7 @@ export function CanvasNodePromptPanel({ node, isRunning, onPromptChange, onConfi
                             <CanvasAudioSettingsPopover onOpenChange={onSettingsOpenChange} config={config} resourceOptions={videoResourceOptions} metadata={node.metadata} onMetadataChange={(patch) => onConfigChange(node.id, patch)} buttonClassName="!h-10 !w-[148px] !shrink-0 !justify-start !rounded-full !px-3" onConfigChange={(key, value) => onConfigChange(node.id, audioConfigPatch(key, value))} />
                         </>
                     ) : (
-                        <ModelPicker config={config} value={config.model} channelId={config.textChannelId} onChange={(model, channelId) => onConfigChange(node.id, { model, channelId })} capability="text" onMissingConfig={() => openConfigDialog(true)} />
+                        <ModelPicker className="!w-[180px] !min-w-0 !shrink-0" config={config} value={config.model} channelId={config.textChannelId} onChange={(model, channelId) => onConfigChange(node.id, { model, channelId })} capability="text" onMissingConfig={() => openConfigDialog(true)} />
                     )}
                     {mode === "video" || (mode === "image" && !isPanorama) ? (
                         <CanvasCameraControl onOpenChange={onSettingsOpenChange} value={node.metadata?.cameraControl} onChange={(cameraControl) => onConfigChange(node.id, { cameraControl })} buttonClassName="!h-10 !min-w-[92px] !justify-start !rounded-full !px-3" />
@@ -153,16 +156,16 @@ export function CanvasNodePromptPanel({ node, isRunning, onPromptChange, onConfi
                 <Button
                     type="primary"
                     danger={showStop}
-                    className="!h-10 !min-w-16 shrink-0 !rounded-full !px-3"
+                    className="ml-auto !h-10 !min-w-16 !max-w-full shrink-0 !rounded-full !px-3"
                     disabled={(isStopping && !stopFailed) || (!canStop && (generating || !canSubmit || credits === null))}
-                    title={gatewaySubmitted && generating ? "任务已提交，后台会继续生成并结算，当前渠道不支持取消" : credits === null ? "平台模型尚未配置价格或参数无效，请联系管理员" : splitBilling ? "输入与输出分别计价后合计预扣；完成后按实际输入 × 输入价 + 实际输出 × 输出价多退少补，缺少分项用量时待结算" : tokenBilling ? "提交时预扣算力，完成后按该规格的 Token、秒或次规则多退少补；未返回用量时待结算" : "预计扣点，实际以任务流水为准；自动视频时长按 15 秒预估"}
+                    title={needsReview ? reviewNotice : gatewaySubmitted && generating ? "任务已提交，后台会继续生成并结算，当前渠道不支持取消" : credits === null ? "平台模型尚未配置价格或参数无效，请联系管理员" : splitBilling ? "输入与输出分别计价后合计预扣；完成后按实际输入 × 输入价 + 实际输出 × 输出价多退少补，缺少分项用量时待结算" : tokenBilling ? "提交时预扣算力，完成后按该规格的 Token、秒或次规则多退少补；未返回用量时待结算" : "预计扣点，实际以任务流水为准；自动视频时长按 15 秒预估"}
                     onClick={canStop ? () => onStop(node.id) : submit}
-                    aria-label={canStop ? stopFailed ? "重试停止" : "停止" : isStopping ? "停止中" : "生成"}
+                    aria-label={needsReview ? "任务待核对" : canStop ? stopFailed ? "重试停止" : "停止" : isStopping ? "停止中" : "生成"}
                 >
                     <span className="relative inline-flex">
                         <span className={`flex items-center gap-1.5${showStop ? " invisible" : ""}`}>
-                            <span className="inline-flex items-center gap-1 text-xs font-medium tabular-nums">{billingMode === "local" ? "自有渠道" : credits === null ? "未定价" : <>{tokenBilling ? "预扣" : null}<CreditSymbol />{credits.toLocaleString()}</>}</span>
-                            {generating ? <LoaderCircle className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
+                            {!needsReview ? <span className="inline-flex items-center gap-1 text-xs font-medium tabular-nums">{billingMode === "local" ? "自有渠道" : credits === null ? "未定价" : <>{tokenBilling ? "预扣" : null}<CreditSymbol />{credits.toLocaleString()}</>}</span> : null}
+                            {needsReview ? <><span className="text-xs">待核对</span><Pause className="size-4" /></> : generating ? <LoaderCircle className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
                         </span>
                         {showStop ? <span className="absolute inset-0 flex items-center justify-center">
                             {isStopping && !stopFailed ? <LoaderCircle className="size-4 animate-spin" /> : <Square className="size-3.5" fill="currentColor" />}
@@ -214,6 +217,8 @@ function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mode: Can
         videoMode: node.metadata?.mode || globalConfig.videoMode || defaultConfig.videoMode,
         videoNegativePrompt: node.metadata?.negativePrompt || globalConfig.videoNegativePrompt || defaultConfig.videoNegativePrompt,
         videoMultiShot: node.metadata?.multiShot || globalConfig.videoMultiShot || defaultConfig.videoMultiShot,
+        videoMultiPrompt: node.metadata?.klingMultiPrompt !== undefined ? [] : globalConfig.videoMultiPrompt,
+        videoElementList: node.metadata?.klingElementList !== undefined ? [] : globalConfig.videoElementList,
         videoShotType: node.metadata?.shotType || globalConfig.videoShotType || defaultConfig.videoShotType,
         videoGenerateAudio: node.metadata?.generateAudio || globalConfig.videoGenerateAudio || defaultConfig.videoGenerateAudio,
         videoCharacterOrientation: node.metadata?.characterOrientation || globalConfig.videoCharacterOrientation || defaultConfig.videoCharacterOrientation,

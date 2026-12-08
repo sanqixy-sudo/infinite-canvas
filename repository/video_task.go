@@ -122,8 +122,11 @@ func GetVideoTask(id string) (model.VideoTask, bool, error) {
 	}
 	var task model.VideoTask
 	err = db.First(&task, "id = ?", id).Error
-	if err != nil {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return model.VideoTask{}, false, nil
+	}
+	if err != nil {
+		return model.VideoTask{}, false, err
 	}
 	return task, true, nil
 }
@@ -135,8 +138,11 @@ func GetUserVideoTask(userID string, id string) (model.VideoTask, bool, error) {
 	}
 	var task model.VideoTask
 	err = db.First(&task, "user_id = ? AND (id = ? OR upstream_task_id = ? OR upstream_video_id = ?)", userID, id, id, id).Error
-	if err != nil {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return model.VideoTask{}, false, nil
+	}
+	if err != nil {
+		return model.VideoTask{}, false, err
 	}
 	return task, true, nil
 }
@@ -179,12 +185,18 @@ func ListDueVideoTasks(limit int) ([]model.VideoTask, error) {
 	if err != nil {
 		return nil, err
 	}
+	return listDueVideoTasks(db,limit)
+}
+
+func listDueVideoTasks(db *gorm.DB, limit int) ([]model.VideoTask, error) {
 	if limit <= 0 {
 		limit = 100
 	}
 	var tasks []model.VideoTask
-	err = db.Where("(status IN ? OR billing_status IN ?)", []string{"queued", "in_progress", "processing", "running", "unknown"}, []string{"reserved", "pending_usage", "pending_balance"}).Where("(workflow_ref = '' OR workflow_ref IS NULL)").
+	err := db.Where("(status IN ? OR billing_status IN ?)", []string{"queued", "in_progress", "processing", "running", "unknown"}, []string{"reserved", "pending_usage", "pending_balance"}).Where("(workflow_ref = '' OR workflow_ref IS NULL)").
 		Where("status <> 'unknown' OR gateway_snapshot <> '' OR upstream_task_id <> '' OR upstream_video_id <> ''").
+		// A submission without a New ID cannot be queried safely; retain its reservation for review.
+		Where("COALESCE(gateway_snapshot, '') = '' OR COALESCE(billing_status, '') <> ? OR COALESCE(upstream_task_id, '') <> '' OR COALESCE(upstream_video_id, '') <> ''", "submission_unknown").
 		Order("COALESCE(last_polled_at, '') ASC, created_at ASC").
 		Limit(limit).
 		Find(&tasks).Error

@@ -12,6 +12,7 @@ func (s *Service) validateRoute(channelID,upstream,adapter string,caps model.Cap
 	if adapter==NewTokenAdapter{
 		if !slices.Contains(supportedModels,upstream)||pricing.Unit!="token"{return fmt.Errorf("已有 NewToken 专用插件仅支持四个 Token 模型；其他规格选择对应协议适配器")}
 		def:=model.ModelDefinition{ID:upstream,Name:upstream,Revision:"check",Capabilities:caps,Pricing:pricing};if err:=ValidateDefinition(def);err!=nil{return err}
+		if err:=validateNewTokenCapabilities(upstream,caps);err!=nil{return err}
 	}else if adapter==NewTokenVideosAdapter{
 		if len(caps.Resolutions)!=1||!slices.Contains([]string{"720p","1080p"},caps.Resolutions[0]){return fmt.Errorf("NewToken 第三方按秒协议通过上游模型 ID 固定分辨率；每个规格仅填写 720p 或 1080p 一档")}
 		for _,ratio:=range caps.Ratios{if !slices.Contains([]string{"16:9","9:16","1:1","21:9","3:4","4:3"},ratio){return fmt.Errorf("NewToken 第三方按秒协议不支持比例 %s",ratio)}}
@@ -20,6 +21,17 @@ func (s *Service) validateRoute(channelID,upstream,adapter string,caps model.Cap
 	}else if adapter!=SeedanceNativeAdapter{return fmt.Errorf("请选择已实现的 Seedance 协议适配器")}
 	if channelID==""{if enabled{return fmt.Errorf("发布前必须选择真实渠道")};return nil}
 	channel,err:=s.store.Channel(channelID);if err!=nil||enabled&&!channel.Enabled{return fmt.Errorf("规格渠道不存在或未启用")};return nil
+}
+
+func validateNewTokenCapabilities(upstream string,c model.Capabilities)error{
+	for _,supported:=range DefaultModels(){
+		if supported.ID!=upstream{continue}
+		limit:=supported.Capabilities
+		if !slices.Equal(c.Resolutions,[]string{"720p"})||!slices.Equal(c.Ratios,[]string{"9:16"}){return fmt.Errorf("当前四个特殊渠道模型仅支持固定 720×1280 竖屏（720p、9:16），请核对模型配置后重新发布")}
+		if c.MaxImages>limit.MaxImages||c.MaxVideos>limit.MaxVideos||c.MaxAudios>limit.MaxAudios||c.MinDuration<limit.MinDuration||c.MaxDuration>limit.MaxDuration{return fmt.Errorf("能力设置超过当前协议插件确认的上限")}
+		if c.AudioOnly&&!limit.AudioOnly||c.FirstFrame&&!limit.FirstFrame||c.LastFrame&&!limit.LastFrame{return fmt.Errorf("当前协议插件不支持所配置的输入模式")}
+	}
+	return nil
 }
 
 func (s *Service) validateRoutes(config model.ModelConfig)error{

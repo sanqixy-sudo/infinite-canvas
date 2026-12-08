@@ -69,3 +69,12 @@ test("only enabled system workflow defaults survive cloud config resolution", ()
     assert.equal(resolveEffectiveConfig({ ...storedConfig(), imageWorkflowRef: { ...ref, workflowId: "missing" } }, modelChannel, true).imageWorkflowRef, undefined);
     assert.equal(resolveEffectiveConfig({ ...storedConfig(), imageWorkflowRef: ref }, modelChannel, false).imageWorkflowRef, undefined);
 });
+
+test("saved platform choices remain unavailable instead of silently selecting a different model", () => {
+    const stored = { ...defaultConfig, imageModel: "removed-image", imageChannelId: "platform", textModel: "removed-text", textChannelId: "platform" };
+    const effective = resolveEffectiveConfig(stored, modelChannel, true);
+    assert.equal(effective.imageModel, "removed-image");
+    assert.equal(effective.textModel, "removed-text");
+    assert.equal(resolveModelForCapability(effective, "node-text", "text"), "node-text");
+    assert.equal(resolveEffectiveConfig(defaultConfig, modelChannel, true).imageModel, "studio-image");
+});

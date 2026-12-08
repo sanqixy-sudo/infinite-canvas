@@ -8,6 +8,7 @@ type ProductionProject struct {
 	Title       string `json:"title" gorm:"size:180"`
 	Synopsis    string `json:"synopsis"`
 	StyleGuide  string `json:"styleGuide"`
+	Story       *ProductionStory `json:"story,omitempty" gorm:"serializer:json"`
 	Revision    int64  `json:"revision" gorm:"not null"`
 	CreatedAt   string `json:"createdAt"`
 	UpdatedAt   string `json:"updatedAt"`
@@ -23,11 +24,68 @@ type ProductionEpisode struct {
 	ID        string `json:"id" gorm:"primaryKey;size:128"`
 	Title     string `json:"title" gorm:"size:180"`
 	Script    string `json:"script"`
+	SourceChapterIDs []string `json:"sourceChapterIds,omitempty" gorm:"serializer:json"`
+	Elements []ProductionScriptElement `json:"elements,omitempty" gorm:"serializer:json"`
 	Order     int    `json:"order"`
 	Delivery *ProductionDeliveryEdit `json:"delivery,omitempty" gorm:"serializer:json"`
 }
 
+// Story writing belongs to the same revision as the production plan.
+type ProductionStory struct {
+	Outline string `json:"outline"`
+	World string `json:"world"`
+	Rules string `json:"rules,omitempty"`
+	State string `json:"state,omitempty"`
+	Chapters []ProductionChapter `json:"chapters"`
+	Notes []ProductionStoryNote `json:"notes"`
+	Relations []ProductionStoryRelation `json:"relations"`
+}
+
+type ProductionChapter struct {
+	ID string `json:"id"`
+	Volume string `json:"volume,omitempty"`
+	Title string `json:"title"`
+	Summary string `json:"summary"`
+	Content string `json:"content"`
+	Order int `json:"order"`
+	Versions []ProductionChapterVersion `json:"versions"`
+}
+
+// Adapted from Reveric screenplay_element.dart; see third_party/reveric/README.md.
+type ProductionScriptElement struct {
+	ID string `json:"id"`
+	Type string `json:"type"`
+	Text string `json:"text"`
+	SceneID string `json:"sceneId,omitempty"`
+	CharacterID string `json:"characterId,omitempty"`
+	Extension string `json:"extension,omitempty"`
+}
+
+type ProductionChapterVersion struct {
+	ID string `json:"id"`
+	Title string `json:"title"`
+	Summary string `json:"summary"`
+	Content string `json:"content"`
+	CreatedAt string `json:"createdAt"`
+}
+
+type ProductionStoryNote struct {
+	ID string `json:"id"`
+	Kind string `json:"kind"`
+	Title string `json:"title"`
+	Content string `json:"content"`
+	Status string `json:"status"`
+}
+
+type ProductionStoryRelation struct {
+	ID string `json:"id"`
+	FromID string `json:"fromId"`
+	ToID string `json:"toId"`
+	Label string `json:"label"`
+}
+
 type ProductionAudioTrack struct {
+	Role string `json:"role,omitempty"`
 	ID string `json:"id"`
 	ShotID string `json:"shotId"`
 	StorageKey string `json:"storageKey"`
@@ -47,6 +105,7 @@ type ProductionSubtitle struct {
 }
 
 type ProductionDeliveryEdit struct {
+	LockedTracks []string `json:"lockedTracks,omitempty"`
 	OriginalGain float64 `json:"originalGain"`
 	BurnSubtitles bool `json:"burnSubtitles"`
 	AudioTracks []ProductionAudioTrack `json:"audioTracks"`
@@ -93,6 +152,7 @@ type ProductionShot struct {
 	Dialogue    string   `json:"dialogue"`
 	Camera      string   `json:"camera"`
 	Seconds     int      `json:"seconds"`
+	SourceStartSeconds float64 `json:"sourceStartSeconds,omitempty"`
 	AssetIDs    []string `json:"assetIds" gorm:"serializer:json"`
 	CanvasID    string   `json:"canvasId" gorm:"size:128;index"`
 	TextNodeID  string   `json:"textNodeId" gorm:"size:128"`

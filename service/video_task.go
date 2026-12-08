@@ -208,6 +208,7 @@ func VideoTaskResponse(task model.VideoTask) map[string]any {
 		"request_body":  task.RequestBody,
 		"retryOf":       task.RetryOf,
 		"attempt":       max(1, task.Attempt),
+		"pollingPaused": task.GatewaySnapshot != "" && task.BillingStatus == "submission_unknown" && task.UpstreamTaskID == "" && task.UpstreamVideoID == "",
 	}
 	if task.VideoURL != "" {
 		result["url"] = task.VideoURL
@@ -236,6 +237,7 @@ func VideoTaskResponse(task model.VideoTask) map[string]any {
 		result["error"] = map[string]any{"message": firstVideoTaskValue(task.Error, task.ErrorDetail)}
 		result["error_detail"] = task.ErrorDetail
 	}
+	if task.BillingStatus == "submission_unknown" { result["error_detail"] = task.Error; result["notice"] = task.Error }
 	return result
 }
 

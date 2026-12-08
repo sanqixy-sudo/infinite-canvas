@@ -141,7 +141,7 @@ Constraints: one full bleed photograph only; no UI, border, text, signage, capti
 ### 功能名称：项目内多画布与首页工作台
 
 - 状态与目的：部分验证；项目优先工作台现位于 `/workspace`，一个项目包含多张可独立编辑的画布。首次实现位于首页，已由本轮公开首页与登录策略替代；项目层级不变。
-- 对应代码位置及涉及文件：`web/src/app/(user)/workspace/page.tsx`、`web/src/app/(user)/canvas/page.tsx`、`web/src/app/(user)/canvas/project/[id]/page.tsx`、`web/src/app/(user)/canvas/stores/use-canvas-store.ts`、`web/src/app/(user)/canvas/[id]/canvas-client-page.tsx`、`web/src/app/(user)/canvas/components/`、`web/src/components/layout/app-top-nav.tsx`。
+- 对应代码位置及涉及文件：`web/src/app/(user)/workspace/page.tsx`、`web/src/app/(user)/canvas/page.tsx`、`web/src/app/(user)/canvas/project/[id]/page.tsx`、`web/src/app/(user)/canvas/stores/use-canvas-store.ts`、`web/src/app/(user)/canvas/[id]/canvas-client-page.tsx`、`web/src/app/(user)/canvas/components/`、`web/src/app/(user)/canvas/components/workspace-shell.tsx`（现用导航，原顶部导航已清理）。
 - 官方原版行为与二开差异：原版画布列表为平铺单层；二开版以现有画布作为项目首张画布，通过 `workspaceId` 将新增画布归到同项目，并用 `workspaceTitle` 独立记录项目名称。旧画布没有这些字段时仍作为单画布项目显示。
 - 关键依赖：Zustand 画布 store、localforage、现有画布同步 API 与压缩包导入导出。旧全局键只读保留，当前写入按账号分桶；已确认归属的原 ID 保留，未知归属的显式恢复使用新 ID，详见上节。
 - 数据库变化：无；附加字段保存在既有画布 JSON 中，不执行表迁移或历史数据搬移。
@@ -155,7 +155,7 @@ Constraints: one full bleed photograph only; no UI, border, text, signage, capti
 ### 功能名称：小盟视频工作台品牌与入口
 
 - 状态与目的：部分验证；把面向用户的产品名称改为“小盟视频工作台”，首页新增“小盟万能视频工作台”中英文标题，移除顶部 GitHub 图标、版本展示、原项目公告、许可与源码入口、首页官方宣传轮播、404 页面推广公告及登录页冗余说明。
-- 对应代码位置及涉及文件：`web/src/app/layout.tsx`、`web/src/app/(user)/page.tsx`、`web/src/app/(user)/login/page.tsx`、`web/src/app/not-found.tsx`、用户与管理后台页面、`web/src/components/layout/app-top-nav.tsx`、`web/src/components/layout/user-status-actions.tsx`、`web/src/app/(user)/legal/page.tsx`；已删除仅供首页轮播使用的 `web/src/app/(user)/home-banner-carousel.tsx` 和仅供 404 页面使用的 `web/src/components/layout/announcement-banner.tsx`；画布默认名称及导出文件名只改展示文案。
+- 对应代码位置及涉及文件：`web/src/app/layout.tsx`、`web/src/app/(user)/page.tsx`、`web/src/app/(user)/login/page.tsx`、`web/src/app/not-found.tsx`、用户与管理后台页面、`web/src/app/(user)/canvas/components/workspace-shell.tsx`（现用导航，原顶部导航已清理）、`web/src/components/layout/user-status-actions.tsx`、`web/src/app/(user)/legal/page.tsx`；已删除仅供首页轮播使用的 `web/src/app/(user)/home-banner-carousel.tsx` 和仅供 404 页面使用的 `web/src/components/layout/announcement-banner.tsx`；画布默认名称及导出文件名只改展示文案。
 - 官方原版行为与二开差异：官方页面展示“无限画布”、GitHub 入口、官方版本弹窗和指向外部推广页面的静态轮播；二开版使用小盟品牌，移除该轮播及推广链接。用户明确要求隐藏网站导航中的许可与源码入口；`/legal` 页面和仓库许可证仍保留，商业授权资料尚未独立核验。
 - 关键依赖：Next.js App Router、用户/画布布局、浏览器本地存储。不得批量改动 `infinite-canvas` 本地存储键，否则既有浏览器数据会失联。
 - 数据库变化：无。

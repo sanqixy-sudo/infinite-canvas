@@ -11,6 +11,7 @@ import { useCanvasStore, workspaceCanvases } from "../../../../stores/use-canvas
 import type { ProductionAudioTrack, ProductionDeliveryEdit, ProductionDocument, ProductionSubtitle } from "../../../../lib/production-types";
 import { emptyProductionDelivery, productionAudioDuration, productionDeliveryIssues, productionEditedSrt, productionShotTimings } from "../../../../utils/production-delivery-edit";
 import { readProductionDeliveryMedia } from "../production-delivery-media";
+import ProductionTimeline from "./production-timeline";
 import ProductionVoiceover from "./production-voiceover";
 
 export type ProductionEdit = (update: (document: ProductionDocument) => ProductionDocument) => boolean;
@@ -62,7 +63,7 @@ export default function ProductionDeliveryEditor({ document: plan, episodeId, di
         if (shotId && !shot) throw new Error("关联镜头已删除，请保留配音记录并恢复该镜头后导入");
         const start = shot?.start || 0, length = Math.min(duration, end - start, 300 - start);
         if (length <= 0) throw new Error("分集或镜头时长无效，暂不能加入音轨");
-        if (!update((value) => { if (value.audioTracks.length >= 64) throw new Error("单集最多 64 段音轨"); return value.audioTracks.some((track) => track.id === trackId) ? value : { ...value, audioTracks: [...value.audioTracks, { id: trackId, shotId, storageKey: key, label, startSeconds: start, trimStartSeconds: 0, durationSeconds: Math.floor(length * 1000) / 1000, gain: shotId ? 1 : 0.3 }] }; })) throw new Error("制作计划当前不可编辑，音频保留在账号文件中");
+        if (!update((value) => { if (value.audioTracks.length >= 64) throw new Error("单集最多 64 段音轨"); return value.audioTracks.some((track) => track.id === trackId) ? value : { ...value, audioTracks: [...value.audioTracks, { id: trackId, role: shotId ? "dialogue" : "music", shotId, storageKey: key, label, startSeconds: start, trimStartSeconds: 0, durationSeconds: Math.floor(length * 1000) / 1000, gain: shotId ? 1 : 0.3 }] }; })) throw new Error("制作计划当前不可编辑，音频保留在账号文件中");
         if (duration > length) void message.info("音频超出分集末尾，已按分集剩余时长截取，可在时间编辑中调整");
     };
     const perform = async (work: (signal: AbortSignal) => Promise<void>) => {
@@ -90,6 +91,7 @@ export default function ProductionDeliveryEditor({ document: plan, episodeId, di
         if (edit.subtitles.length) modal.confirm({ title: "替换当前字幕时间表？", content: "将使用当前镜头对白重新生成字幕，原字幕可通过“撤销编辑”恢复。", okText: "重新对齐", cancelText: "保留", onOk: () => { apply(); } }); else apply();
     };
     return <section className="space-y-5 border-t border-border pt-6">
+        <ProductionTimeline key={`timeline:${scope}`} document={plan} episodeId={episodeId} onEdit={onEdit} />
         <header className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-semibold">声音与字幕时间编辑</h3><p className="mt-2 text-xs text-muted-foreground">本集 {total} 秒。按秒定位、截取和混音；修改随“保存计划”入库，成片任务固定使用提交时版本。</p></div><Button icon={<RotateCcw className="size-4" />} disabled={!undo.length} onClick={() => { const before = undo.at(-1); if (before && update(() => before, false)) setUndo((items) => items.slice(0, -1)); }}>撤销编辑</Button></header>
         <div className="space-y-3 rounded-xl border border-border p-4"><div className="flex flex-wrap items-center justify-between gap-3"><h4 className="flex items-center gap-2 text-sm font-medium"><Music2 className="size-4" />音轨 · {edit.audioTracks.length}/64</h4><div className="flex w-60 items-center gap-3"><span className="text-xs">镜头原声 {Math.round(edit.originalGain * 100)}%</span><Slider className="!m-0 flex-1" min={0} max={100} value={Math.round(edit.originalGain * 100)} onChange={(value) => update((old) => ({ ...old, originalGain: value / 100 }))} ariaLabelForHandle="镜头原声音量" /></div></div>
             <div className="flex flex-wrap gap-2"><Select className="min-w-48 flex-1" placeholder="选择本项目账号音频" aria-label="已有音频" value={audioChoice || undefined} options={[...audioOptions].map(([value, label]) => ({ value, label }))} onChange={setAudioChoice} /><Button disabled={!audioChoice || busy || edit.audioTracks.length >= 64} onClick={() => void perform((signal) => addAudio(audioChoice, audioOptions.get(audioChoice) || "音轨", "", nanoid(), signal))}>加入音轨</Button><label className={`inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1 text-sm focus-within:ring-2 focus-within:ring-primary ${busy ? "opacity-50" : "cursor-pointer hover:bg-muted"}`}><Upload className="size-4" />上传音频<input type="file" accept="audio/*" className="sr-only" aria-label="上传音频到交付时间线" disabled={busy || edit.audioTracks.length >= 64} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) upload(file); }} /></label></div>

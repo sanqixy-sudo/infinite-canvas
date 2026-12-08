@@ -62,6 +62,7 @@ func TestGatewayWalletLifecycle(t *testing.T) {
 	}
 	config.Cfg=config.Config{StorageDriver:"sqlite",DatabaseDSN:filepath.Join(t.TempDir(),"billing.db")}
 	db,err:=repository.DB();if err!=nil{t.Fatal(err)}
+	connection,err:=db.DB();if err!=nil{t.Fatal(err)};t.Cleanup(func(){_ = connection.Close()})
 	if err:=db.Create(&model.User{ID:"billing-user",Username:"billing-user",Credits:100,Status:model.UserStatusActive}).Error;err!=nil{t.Fatal(err)}
 	balance:=func()float64{var user model.User;if err:=db.First(&user,"id = ?","billing-user").Error;err!=nil{t.Fatal(err)};return user.Credits}
 	create:=func(id string)model.VideoTask{

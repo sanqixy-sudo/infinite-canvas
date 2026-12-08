@@ -1,5 +1,5 @@
-import { channelIdForActiveModel, type AiConfig } from "@/stores/use-config-store";
-import { normalizeSeedanceRatio } from "@/lib/seedance-video";
+import { publicModelChannel } from "@/lib/model-access";
+import { type AiConfig } from "@/stores/use-config-store";
 
 export type GatewayTokenMode = "total_tokens" | "input_output_tokens" | "";
 export type GatewayBillingUnit = "token" | "second" | "call";
@@ -11,7 +11,7 @@ export type GatewayModelDefinition = {
     name: string;
     group?: string;
     revision: string;
-    capabilities: { maxImages: number; maxVideos: number; maxAudios: number; maxTotal: number; resolutions: string[]; ratios: string[]; minDuration: number; maxDuration: number; firstFrame: boolean; lastFrame: boolean; audioOnly: boolean; watermark?: boolean };
+    capabilities: { maxImages: number; maxVideos: number; maxAudios: number; maxTotal: number; resolutions: string[]; ratios: string[]; minDuration: number; maxDuration: number; firstFrame: boolean; lastFrame: boolean; audioOnly: boolean; watermark?: boolean; generateAudio?: boolean };
     pricing: { unit: GatewayBillingUnit; quantitySource?: "request_duration" | "response_duration" | "successful_task"; currency: "CNY"; per: number; tokenMode: GatewayTokenMode; withoutVideoCents: number; withVideoCents: number; reserveTokens: number; reserveInputTokens: number; reserveOutputTokens: number; tiers: GatewayPriceTier[] };
     variants?: GatewayVariant[];
 };
@@ -58,21 +58,45 @@ export function gatewayDisplaySpecs(model: PublishedGatewayModel) {
 
 export function gatewayModel(config: AiConfig, model = config.model || config.videoModel) {
     if (config.channelMode !== "remote") return undefined;
-    const active = channelIdForActiveModel({ ...config, model });
-    return config.publicChannels.find((channel) => channel.id === active && channel.protocol === "gateway" && channel.enabled !== false)?.gatewayModels?.find((item) => item.id === model);
+    return publicModelChannel(config, model)?.gatewayModels?.find((item) => item.id === model);
 }
 
-// A fixed-format channel owns these two settings; keep canvas defaults out of its request.
+export function gatewayResolution(value: string) {
+    const normalized = value.trim().toLowerCase();
+    return /^\d+p?$/.test(normalized) ? normalized.replace(/p$/, "") + "p" : normalized;
+}
+
+export function gatewaySupportsAudio(config: AiConfig, modelName?: string) {
+    const model = gatewayModel(config, modelName);
+    if (!model) return undefined;
+    return model.variants?.length ? model.variants.some((variant) => variant.generateAudio !== false && variant.capabilities.generateAudio !== false) : model.capabilities.generateAudio !== false;
+}
+
+// Keep legal choices; a newly selected model supplies defaults for unsupported settings.
 export function withFixedGatewayVideoSize(config: AiConfig): AiConfig {
-    const caps = gatewayModel(config)?.capabilities;
-    if (caps?.resolutions.length !== 1 || caps.ratios.length !== 1) return config;
-    return { ...config, vquality: caps.resolutions[0].replace(/p$/i, ""), size: caps.ratios[0] };
+    const model = gatewayModel(config);
+    if (!model) return config;
+    const parameters = gatewayParameters(config);
+    const variants = model.variants || [];
+    const variant = gatewayVariants(model, parameters)[0] || gatewayVariants(model, { resolution: parameters.resolution, ratio: parameters.ratio })[0] || gatewayVariants(model, { resolution: parameters.resolution })[0] || variants[0];
+    const caps = variant?.capabilities || model.capabilities;
+    return { ...config,
+        vquality: (caps.resolutions.includes(parameters.resolution) ? parameters.resolution : caps.resolutions[0]).replace(/p$/i, ""),
+        size: caps.ratios.includes(parameters.ratio) ? parameters.ratio : caps.ratios[0],
+        videoSeconds: String(Math.max(caps.minDuration, Math.min(caps.maxDuration, Number.isFinite(parameters.duration) ? Math.round(parameters.duration) : caps.minDuration))),
+        videoGenerateAudio: String(caps.generateAudio === false ? false : variant?.generateAudio ?? parameters.generateAudio),
+        videoWatermark: String(caps.watermark === false ? false : parameters.watermark),
+    };
 }
 
 export function gatewayParameters(config: AiConfig): GatewayParameters {
     const size = config.size.trim();
-    const ratio = size === "auto" || size === "adaptive" ? "adaptive" : /^\d+x\d+$/.test(size) ? normalizeSeedanceRatio(size) : size;
-    return { resolution: config.vquality.trim().replace(/p$/i, "") + "p", ratio, duration: Number(config.videoSeconds), generateAudio: config.videoGenerateAudio !== "false", watermark: config.videoWatermark === "true" };
+    const dimensions = size.match(/^([1-9]\d*)x([1-9]\d*)$/);
+    const ratio = size === "auto" || size === "adaptive" ? "adaptive" : dimensions ? gatewayModel(config)?.capabilities.ratios.find((value) => {
+        const [width, height] = value.split(":").map(Number);
+        return Number(dimensions[1]) * height === Number(dimensions[2]) * width;
+    }) || size : size;
+    return { resolution: gatewayResolution(config.vquality), ratio, duration: Number(config.videoSeconds), generateAudio: config.videoGenerateAudio !== "false", watermark: config.videoWatermark === "true" };
 }
 
 export function gatewayCountError(model: GatewayModelDefinition, inputs: Array<Pick<GatewayInput, "kind">>, parameters?: GatewayParameters) {
@@ -103,6 +127,7 @@ export function gatewayInputError(model: GatewayModelDefinition, inputs: Array<P
     if ((first.length || last.length) && inputs.some((input) => input.role.startsWith("reference_"))) return "首尾帧模式不能同时使用普通参考图片、视频或音频，请调整素材或取消首尾帧";
     if (!caps.audioOnly && inputs.some((input) => input.kind === "audio") && !inputs.some((input) => input.kind !== "audio")) return "当前模型的参考音频需要搭配图片或视频使用";
     if (parameters) {
+        if (caps.generateAudio === false && parameters.generateAudio) return "当前模型不支持生成声音，请关闭声音选项";
         if (caps.watermark === false && parameters.watermark) return "当前规格不支持水印，请关闭水印选项";
         if (!caps.resolutions.includes(parameters.resolution)) return `当前模型支持 ${caps.resolutions.join("、")}，请调整分辨率`;
         if (!caps.ratios.includes(parameters.ratio)) return "当前模型不支持所选画面比例，请重新选择";

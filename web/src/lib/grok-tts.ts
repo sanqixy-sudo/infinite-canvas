@@ -1,3 +1,4 @@
+import { modelNameForConfig } from "@/lib/model-access";
 import { channelProtocolForConfig, type AiConfig } from "@/stores/use-config-store";
 
 const grokTtsModels = new Set([
@@ -47,7 +48,7 @@ export function isGrokTtsModel(model: string) {
 }
 
 export function isGrok2APITtsConfig(config: AiConfig, model: string) {
-    return isGrokTtsModel(model) && channelProtocolForConfig({ ...config, model, audioModel: model }) === "grok2api";
+    return isGrokTtsModel(modelNameForConfig(config, model)) && channelProtocolForConfig({ ...config, model, audioModel: model }) === "grok2api";
 }
 
 export function normalizeGrokTtsLanguage(value: string) {

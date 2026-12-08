@@ -114,3 +114,17 @@ test("canvas save acknowledgement must match the sent snapshot", () => {
     assert.doesNotThrow(() => assertProductionCanvasSaved(sent, reordered));
     assert.throws(() => assertProductionCanvasSaved(sent, { ...sent, updatedAt: "newer", nodes: [node("new", CanvasNodeType.Text)] }), /已有更新/);
 });
+
+test("镜头计划按原始时长校验，不静默缩短或延长后放入画布", () => {
+    const root = canvas("root"), plan = document([]);
+    const before = structuredClone({ root, plan });
+    for (const seconds of [3, 16, 20, 4.5]) {
+        assert.throws(() => buildProductionShotCanvas(plan, { ...shot, seconds }, root, [root], gatewayConfig()), /4～15 秒的整数时长/);
+    }
+    assert.deepEqual({ root, plan }, before);
+    for (const seconds of [4, 15, 60]) {
+        const result = buildProductionShotCanvas(plan, { ...shot, seconds }, root, [root], gatewayConfig({ maxDuration: 60 }));
+        assert.equal(result.shot.seconds, seconds);
+        assert.equal(result.nodes.find((item) => item.id === result.shot.videoNodeId)?.metadata?.seconds, String(seconds));
+    }
+});

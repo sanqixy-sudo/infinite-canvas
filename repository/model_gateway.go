@@ -13,7 +13,7 @@ var ErrGatewayBalance = errors.New("算力不足或存在待补扣任务，请�
 var ErrGatewayConflict = errors.New("任务标识已被不同请求使用")
 
 // Reservation, ledger and task are committed together. A retry never reserves twice.
-func ReserveGatewayTask(task model.VideoTask, entry model.CreditLog) (model.VideoTask, bool, error) {
+func ReserveGatewayTask(task model.VideoTask, entry model.CreditLog, prepare ...func(*model.VideoTask)) (model.VideoTask, bool, error) {
 	db, err := DB(); if err != nil { return task,false,err }
 	created := false
 	err = db.Transaction(func(tx *gorm.DB) error {
@@ -50,6 +50,8 @@ func ReserveGatewayTask(task model.VideoTask, entry model.CreditLog) (model.Vide
 		if err := tx.First(&user,"id = ?",task.UserID).Error; err != nil { return err }
 		entry.Balance = user.Credits
 		if err := tx.Create(&entry).Error; err != nil { return err }
+		// Freeze the dispatch credential only for a newly authorized task.
+		if len(prepare)>0 { prepare[0](&task) }
 		if err := tx.Create(&task).Error; err != nil { return err }
 		if err := bindTeamGenerationCanvas(tx, task); err != nil { return err }
 		if err := captureProductionTask(tx, &task, true); err != nil { return err }
@@ -101,4 +103,18 @@ func ApplyGatewayTaskResult(task model.VideoTask, amount *float64, entry model.C
 func TouchGatewayTask(id, stamp string) error {
 	db,err:=DB();if err!=nil{return err}
 	return db.Model(&model.VideoTask{}).Where("id = ?",id).Update("last_polled_at",stamp).Error
+}
+
+// New has no client request-id lookup. Claim durably before the only POST;
+// crashes or ambiguous responses must never turn this back into a queued task.
+func ClaimDirectVideoSubmission(id, stamp string) (bool, error) {
+	db, err := DB(); if err != nil { return false, err }
+	result := db.Model(&model.VideoTask{}).Where("id = ? AND status = ? AND billing_status = ? AND upstream_task_id = ''", id, "queued", "reserved").Updates(map[string]any{"status":"submitting", "started_at":stamp, "last_polled_at":stamp, "updated_at":stamp})
+	return result.RowsAffected == 1, result.Error
+}
+
+func BindDirectVideoSubmission(id, upstreamID, stamp string) error {
+	db, err := DB(); if err != nil { return err }
+	result := db.Model(&model.VideoTask{}).Where("id = ? AND status = ? AND upstream_task_id = ''", id, "submitting").Updates(map[string]any{"upstream_task_id":upstreamID,"status":"processing","updated_at":stamp})
+	if result.Error != nil { return result.Error }; if result.RowsAffected != 1 { return ErrGatewayConflict }; return nil
 }

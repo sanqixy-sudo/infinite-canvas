@@ -11,6 +11,7 @@ import { useThemeStore } from "@/stores/use-theme-store";
 import { CanvasResourceMentionTextarea } from "./canvas-resource-mention-textarea";
 import { CanvasNodeType, type CanvasNodeData, type Position } from "../types";
 import { isCanvasImageNodeType } from "../utils/canvas-panorama";
+import { canvasVideoTaskNeedsReview } from "../utils/canvas-video-task-state";
 import type { CanvasResourceReference } from "../utils/canvas-resource-references";
 
 type ResizeCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
@@ -449,6 +450,14 @@ function NodeContent(props: NodeContentRendererProps) {
     if (props.node.type === CanvasNodeType.Group) return null;
     if ((props.node.type === CanvasNodeType.Config || props.node.type === CanvasNodeType.Director) && props.renderNodeContent) return props.renderNodeContent(props.node);
     if (props.isBatchRoot) return props.node.type === CanvasNodeType.Panorama ? <PanoramaNodeContent {...props} /> : <ImageNodeContent {...props} />;
+    if (props.node.type === CanvasNodeType.Video && canvasVideoTaskNeedsReview(props.node.metadata)) return (
+        <div role="status" className="flex h-full w-full flex-col items-center justify-center gap-2 px-3 text-center" style={{ color: props.theme.node.text }}>
+            <Pause className="size-5 shrink-0" style={{ color: props.theme.node.muted }} />
+            <span className="text-xs font-semibold">任务待核对</span>
+            <p className="line-clamp-3 max-w-[280px] break-words text-[11px] leading-4" title={props.node.metadata?.errorDetails} style={{ color: props.theme.node.muted }}>{props.node.metadata?.errorDetails || "请联系管理员核对原任务，不要重复生成。"}</p>
+            <span className="text-[11px]" style={{ color: props.theme.node.muted }}>预扣已保留 · 查看「信息」</span>
+        </div>
+    );
     if (props.node.metadata?.status === "stopped") return (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: props.theme.node.muted }}>
             <span className="text-sm">已停止</span>

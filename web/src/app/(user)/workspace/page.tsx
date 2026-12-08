@@ -112,7 +112,7 @@ export default function WorkspacePage() {
 
             <section className="mt-7 grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="创作功能入口">
                 {[
-                    { href: "/production", label: "短剧制作", description: "剧本、分集、拆镜与生产", icon: Clapperboard },
+                    { href: "/production", label: "故事创作", description: "小说、剧本、分镜与制作", icon: Clapperboard },
                     { href: "/tasks", label: "任务中心", description: "跨项目查看进度和费用", icon: ListChecks },
                     { href: "/deliveries", label: "我的成片", description: "预览、下载与继续交付", icon: Film },
                     { href: "/tools", label: "创作工具", description: "图像、视频、声音与工作流", icon: Wrench },

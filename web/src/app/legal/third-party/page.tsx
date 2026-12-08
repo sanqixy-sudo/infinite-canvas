@@ -1,0 +1,5 @@
+import Link from "next/link";
+
+export default function ThirdPartyNoticesPage() {
+    return <main className="min-h-screen bg-background px-6 py-12 text-foreground"><div className="mx-auto max-w-3xl space-y-7"><Link href="/workspace" className="text-sm text-muted-foreground hover:underline">← 返回工作台</Link><h1 className="text-2xl font-semibold">第三方许可与署名</h1><section className="space-y-4 rounded-xl border border-border p-6"><h2 className="text-lg font-medium">Reveric</h2><p>Based on Reveric by looplj.</p><p className="text-sm leading-7">Copyright © 2026 looplj and contributors. 本项目将其中的小说导入、剧本编辑、关系布局与剪辑操作逻辑适配为网页版本，并使用本项目的账号、云端模型和存储实现。原项目采用 GNU Affero General Public License v3.0，另附署名条款。</p><p className="text-sm"><a className="underline underline-offset-4" href="https://github.com/looplj/reveric" target="_blank" rel="noreferrer">Reveric 原项目</a></p><div className="flex flex-wrap gap-5 text-sm"><a className="underline" href="/licenses/reveric/LICENSE.txt">完整许可证</a><a className="underline" href="/licenses/reveric/NOTICES.txt">原作者与第三方声明</a></div></section></div></main>;
+}

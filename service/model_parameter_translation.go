@@ -198,6 +198,11 @@ type ParameterTranslation struct {
 	Submission *http.Request
 }
 
+func (translation *ParameterTranslation) SelectDispatchKey() model.ModelChannel {
+	translation.channel=SelectModelChannelDispatch(translation.channel)
+	return translation.channel
+}
+
 func parameterTranslationValue(object *goja.Object, name string) goja.Value {
 	if !slices.Contains(object.GetOwnPropertyNames(), name) {
 		return goja.Undefined()

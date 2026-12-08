@@ -19,6 +19,13 @@ type upstreamUsage struct {
 	CompletionTokens json.RawMessage `json:"completion_tokens"`
 }
 
+// ParseTokenUsage is shared by the middleware and direct New connector.
+func ParseTokenUsage(mode string, raw json.RawMessage) (*model.Usage, error) {
+	var value upstreamUsage
+	if err := json.Unmarshal(raw, &value); err != nil { return nil, err }
+	return parseUsage(mode, value)
+}
+
 func (u upstreamUsage) present() bool {
 	return len(u.TotalTokens)+len(u.InputTokens)+len(u.OutputTokens)+len(u.PromptTokens)+len(u.CompletionTokens) > 0
 }

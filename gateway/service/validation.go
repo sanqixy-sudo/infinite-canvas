@@ -67,13 +67,6 @@ func validateLeafDefinition(def model.ModelDefinition) error {
 	if c.MaxImages < 0 || c.MaxVideos < 0 || c.MaxAudios < 0 || c.MaxTotal < 0 || c.MinDuration < 1 || c.MaxDuration < c.MinDuration || len(c.Resolutions) == 0 || len(c.Ratios) == 0 { return fmt.Errorf("模型能力配置不完整") }
 	if c.MaxDuration>86400 || c.MaxImages>1000 || c.MaxVideos>1000 || c.MaxAudios>1000 || c.MaxTotal>3000 || len(c.Resolutions)>32 || len(c.Ratios)>32 { return fmt.Errorf("模型能力配置超过有效范围") }
 	for _,values:=range [][]string{c.Resolutions,c.Ratios}{seen:=map[string]bool{};for _,value:=range values{if strings.TrimSpace(value)==""||value!=strings.TrimSpace(value)||len(value)>32||seen[value]{return fmt.Errorf("分辨率和比例不能为空、重复或过长")};seen[value]=true}}
-	for _, supported := range DefaultModels() {
-		if supported.ID != def.ID { continue }
-		limit := supported.Capabilities
-		if !slices.Equal(c.Resolutions, []string{"720p"}) || !slices.Equal(c.Ratios, []string{"9:16"}) { return fmt.Errorf("当前四个特殊渠道模型仅支持固定 720×1280 竖屏（720p、9:16），请核对模型配置后重新发布") }
-		if c.MaxImages > limit.MaxImages || c.MaxVideos > limit.MaxVideos || c.MaxAudios > limit.MaxAudios || c.MinDuration < limit.MinDuration || c.MaxDuration > limit.MaxDuration { return fmt.Errorf("能力设置超过当前协议插件确认的上限") }
-		if (c.AudioOnly && !limit.AudioOnly) || (c.FirstFrame && !limit.FirstFrame) || (c.LastFrame && !limit.LastFrame) { return fmt.Errorf("当前协议插件不支持所配置的输入模式") }
-	}
 	p := def.Pricing
 	if p.Currency != "CNY" || !slices.Contains([]string{"token","second","call"},p.Unit) || (p.Unit == "token" && p.Per != 1000000) || (p.Unit != "token" && p.Per != 1) { return fmt.Errorf("价格单位须为 CNY/百万 Token、CNY/秒或 CNY/次") }
 	if p.Unit != "token" && (p.TokenMode != "" || p.ReserveTokens != 0 || p.ReserveInputTokens != 0 || p.ReserveOutputTokens != 0) { return fmt.Errorf("按秒/次计费不填写 Token 模式与预扣量") }
@@ -107,6 +100,7 @@ func ValidateRequest(def model.ModelDefinition, req model.Request) error {
 	if req.Model != def.ID || req.Revision != def.Revision { return fmt.Errorf("模型或能力版本已变化，请刷新模型配置后重试") }
 	if len(req.Prompt) > 32000 || strings.TrimSpace(req.Prompt) == "" { return fmt.Errorf("请输入提示词；提示词最多 32000 字节") }
 	c, p := def.Capabilities, req.Parameters
+	if c.GenerateAudio!=nil && !*c.GenerateAudio && p.GenerateAudio!=nil && *p.GenerateAudio {return fmt.Errorf("当前规格不支持生成音频")}
 	if c.Watermark!=nil && !*c.Watermark && p.Watermark!=nil && *p.Watermark {return fmt.Errorf("当前规格不支持水印选项")}
 	if !slices.Contains(c.Resolutions, p.Resolution) { return fmt.Errorf("当前模型不支持分辨率 %s", p.Resolution) }
 	if !slices.Contains(c.Ratios, p.Ratio) { return fmt.Errorf("当前模型不支持比例 %s", p.Ratio) }

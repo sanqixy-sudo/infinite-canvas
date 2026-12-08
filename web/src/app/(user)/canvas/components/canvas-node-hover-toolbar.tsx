@@ -12,6 +12,7 @@ import { useCanvasAssetSaveState } from "../hooks/use-canvas-asset-save-state";
 import { observeCanvasAnchor } from "../hooks/use-canvas-popover-position";
 import { CanvasNodeType, type CanvasNodeData, type ViewportTransform } from "../types";
 import { isCanvasImageNodeType, isPanoramaNodeType } from "../utils/canvas-panorama";
+import { canvasVideoTaskNeedsReview } from "../utils/canvas-video-task-state";
 import { ImageToolSettingsModal, type ImageToolbarSettingsTool } from "./canvas-image-toolbar-settings-modal";
 import { IMAGE_QUICK_TOOLS_STORAGE_KEY, PANORAMA_QUICK_TOOLS_STORAGE_KEY, buildImageToolbarTools, defaultImageQuickToolIds, defaultPanoramaQuickToolIds, readImageQuickToolsConfig, type ImageQuickToolId } from "./canvas-image-toolbar-tools";
 
@@ -319,9 +320,11 @@ export function CanvasNodeInfoModal({ node, open, onClose }: { node: CanvasNodeD
                             <InfoRow label="类型" value={node.type === CanvasNodeType.Text ? "文本" : node.type === CanvasNodeType.Image ? "图片" : node.type === CanvasNodeType.Panorama ? "全景图" : node.type === CanvasNodeType.Video ? "视频" : node.type === CanvasNodeType.Audio ? "音频" : node.type === CanvasNodeType.Director ? "导演台" : node.type === CanvasNodeType.Group ? "组" : "生成配置"} />
                             <InfoRow label="尺寸" value={`${Math.round(node.width)} x ${Math.round(node.height)}`} />
                             <InfoRow label="位置" value={`${Math.round(node.position.x)}, ${Math.round(node.position.y)}`} />
-                            <InfoRow label="状态" value={node.metadata?.status || "idle"} />
+                            <InfoRow label="状态" value={canvasVideoTaskNeedsReview(node.metadata) ? "待核对" : node.metadata?.status || "idle"} />
+                            {node.metadata?.videoTaskId ? <InfoRow label="视频任务 ID" value={node.metadata.videoTaskId} /> : null}
+                            {node.metadata?.billingStatus === "submission_unknown" ? <InfoRow label="任务查询" value={node.metadata.videoTaskPollingPaused ? "已暂停自动查询；刷新画布可检查核对结果" : "等待核对原任务结果"} /> : null}
                             {node.metadata?.billingStatus ? <>
-                                <InfoRow label="计费状态" value={({ reserved: "已预扣", settled: "已结算", pending_usage: node.metadata.tokenMode === "input_output_tokens" ? "待结算：等待完整输入 / 输出用量" : "待结算：等待有效 Token 用量", pending: "待结算", pending_balance: "待补扣：余额不足", released: "预扣已退回" } as Record<string, string>)[node.metadata.billingStatus] || node.metadata.billingStatus} />
+                                <InfoRow label="计费状态" value={({ reserved: "已预扣", submission_unknown: "任务待核对 · 保留预扣", settled: "已结算", pending_usage: node.metadata.tokenMode === "input_output_tokens" ? "待结算：等待完整输入 / 输出用量" : "待结算：等待有效 Token 用量", pending: "待结算", pending_balance: "待补扣：余额不足", released: "预扣已退回" } as Record<string, string>)[node.metadata.billingStatus] || node.metadata.billingStatus} />
                                 <InfoRow label="计费方式" value={node.metadata.tokenMode === "input_output_tokens" ? "输入 / 输出分别计费" : "总 Token 计费"} />
                                 {node.metadata.reservedCredits !== undefined ? <InfoRow label="预扣算力" value={node.metadata.reservedCredits} /> : null}
                                 {node.metadata.tokenMode === "input_output_tokens" ? <><InfoRow label="实际输入 Token" value={typeof node.metadata.actualInputTokens === "number" ? node.metadata.actualInputTokens.toLocaleString() : "等待返回"} /><InfoRow label="实际输出 Token" value={typeof node.metadata.actualOutputTokens === "number" ? node.metadata.actualOutputTokens.toLocaleString() : "等待返回"} /></> : node.metadata.actualTokens !== undefined && (node.metadata.actualTokens > 0 || node.metadata.billingStatus === "settled") ? <InfoRow label="实际 Token" value={node.metadata.actualTokens.toLocaleString()} /> : null}

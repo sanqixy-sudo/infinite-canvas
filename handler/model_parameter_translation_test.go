@@ -51,12 +51,13 @@ func TestParameterTranslationChannelFlow(t *testing.T) {
 				source = `{poll:{taskId:"id",GET:{url:"/custom/{taskId}"},status:"state",success:["done"],failure:["failed"]},models:{"custom-model":{POST:{url:"/custom",body:{text:prompt,model}},result:"output.url"}}}`
 			}
 			channel := model.ModelChannel{ID: "custom-channel", Name: "custom", Protocol: "apimart", BaseURL: "https://upstream.invalid/v1", APIKey: "secret-key", Models: []string{"custom-model"}, Enabled: true, Weight: 1, ParameterTranslation: source}
-			if _, err := repository.SaveSettings(model.Settings{Private: model.PrivateSetting{Channels: []model.ModelChannel{channel}}, Public: model.PublicSetting{ModelChannel: model.PublicModelChannelSetting{AvailableModels: []string{"custom-model"}, ModelCosts: []model.ModelCost{{Model: "custom-model", Credits: 2}}}}}, "fixture"); err != nil {
+			published:=model.PublishedModel{ID:"custom-published",Name:"custom",ChannelID:channel.ID,UpstreamModel:"custom-model",Kind:kind,APIMode:map[string]string{"image":"images","audio":"speech","video":"video"}[kind],Enabled:true,Credits:2}
+			if _, err := repository.SaveSettings(model.Settings{Private: model.PrivateSetting{Channels: []model.ModelChannel{channel},ModelAccess:model.ModelAccessSetting{Enabled:true,Models:[]model.PublishedModel{published}}}}, "fixture"); err != nil {
 				t.Fatal(err)
 			}
 			public, err := service.PublicSettings()
 			encoded, _ := json.Marshal(public)
-			if err != nil || strings.Contains(string(encoded), source) || strings.Contains(string(encoded), channel.APIKey) || len(public.ModelChannel.Channels[0].ParameterTranslationModels) != 1 {
+			if err != nil || strings.Contains(string(encoded), source) || strings.Contains(string(encoded), channel.APIKey) || kind!="video"&&(len(public.ModelChannel.Channels)!=1||len(public.ModelChannel.Channels[0].ParameterTranslationModels)!=1||public.ModelChannel.Channels[0].ParameterTranslationModels[0]!=published.ID) {
 				t.Fatalf("public metadata leaked or missing: %s %v", encoded, err)
 			}
 			calls := 0
@@ -82,14 +83,17 @@ func TestParameterTranslationChannelFlow(t *testing.T) {
 				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(payload))}, nil
 			})
 			endpoint := map[string]string{"image": "/images/generations", "audio": "/audio/speech", "video": "/videos"}[kind]
-			body := `{"model":"custom-model","seconds":5,"_parameterTranslation":{"kind":"` + kind + `","variables":{"prompt":"hello","seconds":5}}}`
+			modelID:=published.ID;if kind=="video"{modelID=published.UpstreamModel}
+			body := `{"model":"`+modelID+`","seconds":5,"_parameterTranslation":{"kind":"` + kind + `","variables":{"prompt":"hello","seconds":5}}}`
 			request := httptest.NewRequest("POST", endpoint, strings.NewReader(body))
 			request.Header.Set("Content-Type", "application/json")
 			request.Header.Set("X-Model-Channel-ID", channel.ID)
 			request = request.WithContext(service.WithUser(request.Context(), model.PublicUser(user)))
 			writer := httptest.NewRecorder()
 			if kind == "video" {
-				AIVideos(writer, request)
+				// Retain the custom-video adapter and accepted-snapshot contract;
+				// new video publications use the quoted New/gateway task path.
+				serveParameterTranslationVideo(writer,request,[]byte(body),channel,model.PublicUser(user),10,time.Now())
 			} else {
 				proxyAIRequest(writer, request, endpoint)
 			}
@@ -109,7 +113,7 @@ func TestParameterTranslationChannelFlow(t *testing.T) {
 				}
 				channel.ParameterTranslation = ""
 				_, _ = repository.SaveSettings(model.Settings{Private: model.PrivateSetting{Channels: []model.ModelChannel{channel}}}, "changed")
-				update, err := pollVideoTaskFromUpstream(context.Background(), task)
+				update, err := service.PollParameterTranslationVideo(context.Background(), task,channel)
 				if err != nil || update.VideoURL != "https://media.invalid/video" {
 					t.Fatalf("snapshot poll=%+v err=%v", update, err)
 				}

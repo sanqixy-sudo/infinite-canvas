@@ -96,9 +96,9 @@ func SaveUserProductionDocument(userID string, doc model.ProductionDocument, can
 		if err := validate(canvases); err != nil {
 			return err
 		}
-		result := tx.Model(&model.ProductionProject{}).Where("id = ? AND user_id = ? AND revision = ?", doc.ID, userID, doc.Revision).Updates(map[string]any{
-			"title": doc.Title, "synopsis": doc.Synopsis, "style_guide": doc.StyleGuide,
-			"revision": doc.Revision + 1, "updated_at": doc.UpdatedAt,
+		result := tx.Model(&model.ProductionProject{}).Where("id = ? AND user_id = ? AND revision = ?", doc.ID, userID, doc.Revision).Select("title", "synopsis", "style_guide", "story", "revision", "updated_at").Updates(model.ProductionProject{
+			Title: doc.Title, Synopsis: doc.Synopsis, StyleGuide: doc.StyleGuide, Story: doc.Story,
+			Revision: doc.Revision + 1, UpdatedAt: doc.UpdatedAt,
 		})
 		if result.Error != nil {
 			return result.Error

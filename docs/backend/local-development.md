@@ -38,6 +38,7 @@ http://127.0.0.1:8080
 在 `web` 目录执行：
 
 ```bash
+bun install
 bun run dev
 ```
 
@@ -53,4 +54,4 @@ http://localhost:3000
 
 - 改画布、页面和交互：主要看 `web/`
 - 改接口、业务逻辑和数据库：主要看仓库根目录下的 Go 代码
-- 改文档站内容：主要看 `docs/content/docs/`
+- 改文档站内容：主要看 `docs/`

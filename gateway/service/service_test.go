@@ -29,23 +29,23 @@ func TestFourSpecialModelsUseOnlyFixedPortraitAndIndependentPrices(t *testing.T)
 		for _, ratio := range []string{"16:9","1:1","adaptive"} { invalid := req; invalid.Parameters.Ratio = ratio; if ValidateRequest(config.ModelDefinition,invalid) == nil { t.Fatalf("unsupported ratio accepted: %s",ratio) } }
 		for _, resolution := range []string{"480p","1080p"} { invalid := req; invalid.Parameters.Resolution = resolution; if ValidateRequest(config.ModelDefinition,invalid) == nil { t.Fatalf("unsupported resolution accepted: %s",resolution) } }
 		broad := config.ModelDefinition; broad.Capabilities.Ratios = []string{"9:16","16:9"}
-		if ValidateDefinition(broad) == nil || ValidateRequest(broad,req) == nil { t.Fatal("old broad capabilities must require explicit reconfiguration") }
+		if (&Service{}).validateRoute("",config.ID,NewTokenAdapter,broad.Capabilities,broad.Pricing,false) == nil { t.Fatal("special adapter must reject broad ratios") }
 		broad = config.ModelDefinition; broad.Capabilities.Resolutions = []string{"720p","1080p"}
-		if ValidateDefinition(broad) == nil { t.Fatal("1080p capabilities must not be published") }
+		if (&Service{}).validateRoute("",config.ID,NewTokenAdapter,broad.Capabilities,broad.Pricing,false) == nil { t.Fatal("special adapter must reject 1080p") }
 		broad = config.ModelDefinition; broad.Capabilities.MaxVideos++
-		if ValidateDefinition(broad) == nil { t.Fatal("catalog must not advertise inputs beyond the plugin limit") }
+		if (&Service{}).validateRoute("",config.ID,NewTokenAdapter,broad.Capabilities,broad.Pricing,false) == nil { t.Fatal("special adapter must keep its attachment limit") }
 		lower := config.ModelDefinition; lower.Capabilities.MaxVideos--
-		if err := ValidateDefinition(lower); err != nil { t.Fatal("lower channel limits must remain configurable",err) }
+		if err := (&Service{}).validateRoute("",config.ID,NewTokenAdapter,lower.Capabilities,lower.Pricing,false); err != nil { t.Fatal("lower channel limits must remain configurable",err) }
 	}) }
 }
 
-func TestPublishedInvalidPortraitConfigRequiresAdminReview(t *testing.T) {
+func TestPublishedInvalidPortraitConfigIsNotAdvertised(t *testing.T) {
 	store,err := repository.Open(filepath.Join(t.TempDir(),"gateway.db")); if err != nil { t.Fatal(err) }; defer store.Close()
 	s,err := New(store,strings.Repeat("a",32),strings.Repeat("b",32),base64.StdEncoding.EncodeToString(make([]byte,32))); if err != nil { t.Fatal(err) }
 	if err := s.SaveChannel(model.ChannelInput{ID:"test",Name:"test",BaseURL:"https://example.com",APIKey:"test-key",Enabled:true}); err != nil { t.Fatal(err) }
 	config := DefaultModel(); config.ChannelID,config.Enabled,config.PricingConfirmed = "test",true,true; config.Capabilities.Ratios = []string{"16:9","9:16"}
 	if err := store.SaveModel(config); err != nil { t.Fatal(err) }
-	if _,err := s.Models(false); err == nil { t.Fatal("invalid published catalog must not be silently advertised") }
+	public,err := s.Models(false);if err!=nil{t.Fatal(err)};for _,item:=range public{if item.ID==config.ID{t.Fatal("invalid special route must not be advertised")}}
 	configs,err := s.Models(true); if err != nil || len(configs) != 4 { t.Fatal("administrator must still be able to inspect all saved models") }
 	for _, saved := range configs { if saved.ID == config.ID && len(saved.Capabilities.Ratios) != 2 { t.Fatal("reading the catalog must not rewrite saved configuration") } }
 }

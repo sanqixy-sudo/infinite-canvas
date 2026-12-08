@@ -21,8 +21,6 @@ type GatewayPolicy struct {
 	Mode string `json:"mode"`
 	Multiplier float64 `json:"multiplier"`
 	CreditsPerYuan float64 `json:"creditsPerYuan"`
-	WithoutVideoCreditsPerMillion float64 `json:"withoutVideoCreditsPerMillion"`
-	WithVideoCreditsPerMillion float64 `json:"withVideoCreditsPerMillion"`
 	Tiers []GatewayPriceTier `json:"tiers"`
 	DisplayName string `json:"displayName"`
 	Badge string `json:"badge"`
@@ -30,6 +28,7 @@ type GatewayPolicy struct {
 }
 
 type GatewaySettings struct {
+	ConnectionType string `json:"connectionType"`
 	Enabled bool `json:"enabled"`
 	BaseURL string `json:"baseUrl"`
 	APIKey string `json:"apiKey"`
@@ -38,6 +37,9 @@ type GatewaySettings struct {
 	Catalog []gatewaymodel.ModelDefinition `json:"catalog"`
 	Models []GatewayPolicy `json:"models"`
 }
+
+const GatewayConnectionGateway = "gateway"
+const GatewayConnectionNewAPI = "new-api"
 
 type GatewaySale struct {
 	Unit string `json:"unit"`

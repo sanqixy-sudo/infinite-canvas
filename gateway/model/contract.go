@@ -33,6 +33,7 @@ type Capabilities struct {
 	FirstFrame bool `json:"firstFrame"`
 	LastFrame bool `json:"lastFrame"`
 	AudioOnly bool `json:"audioOnly"`
+	GenerateAudio *bool `json:"generateAudio,omitempty"`
 	Watermark *bool `json:"watermark,omitempty"`
 }
 

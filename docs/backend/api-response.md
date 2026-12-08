@@ -23,6 +23,29 @@ description: 业务接口统一响应结构与前端处理约定
 
 接口连接失败、服务不可达、返回体不是约定 JSON 时，前端按网络或接口异常处理。
 
+## 画布通用视频接口
+
+完整字段、示例与出站转换合同见[画布通用视频调用接口](canvas-video-api.md)。画布侧报价、提交、按请求编号恢复、任务查询使用本页的 `{code,data,msg}`；媒体下载返回文件流。画布后端向 New 的 `/v1/videos` 发出本项目约定的 JSON 扩展，响应为任务对象，不使用画布业务包装，不能将两层字段混用。
+
+视频任务响应增加`pollingPaused:boolean`：仅网关任务`submission_unknown`且没有上游任务或视频ID时为true，表示暂停无效查询，并非生成成功、已取消或已退款。`notice/error_detail`承载安全的核对说明；前端不将该状态显示为持续生成。已知上游ID仍允许查询恢复。
+
+## 统一模型接入（工作区实现，待验收）
+
+| 接口 | 请求与响应 |
+| --- | --- |
+| `GET /api/admin/model-access` | 管理员读取 `{revision,enabled,channels,models,defaults}`；渠道 Key 为空，仅以 `hasApiKey` 表示已保存 |
+| `PUT /api/admin/model-access` | 提交完整配置及读取时的 `revision`，返回保存后的同一结构；版本冲突以业务失败返回，不覆盖当前配置 |
+| `POST /api/admin/model-access/channel-catalog` | `{channelId}`；只查询已保存凭据的 gateway 渠道，返回完整视频定义数组，不直接发布模型 |
+| `GET /api/settings` | 返回已发布模型投影；四类默认、渠道分组、平台 ID、能力、请求选项和售价，不含供应商地址/密钥/脚本 |
+
+发布项为 `{id,name,kind,channelId,upstreamModel,enabled,apiMode,credits,capabilities,requestOptions,video?}`，字段与协议限制见[系统配置](system-settings.md)。同一个上游型号可以分别发布到不同渠道；调用必须使用平台 `id`，不能把 `name` 或 `upstreamModel` 当作平台 ID。
+
+文字使用 `/api/v1/chat/completions` 或 `/api/v1/responses`；图片使用发布的 Images/Chat/Responses 入口及现有画布图片任务；音频使用 `/api/v1/audio/speech` 及音频任务；视频使用专用报价/任务接口。`X-Model-Channel-ID` 非空时必须与发布绑定一致，失效或未发布的模型在扣费前拒绝，不随机改投。能力和请求格式由服务端再次检查；供应商认证与真实型号只在出站时注入。AI 原生响应、SSE 和媒体流保持对应协议格式，业务任务与管理接口仍使用 `{code,data,msg}`。
+
+公开渠道的 `models` 与 `modelCapabilities/modelNames/modelUpstreamModels/modelApiModes/modelRequestOptions/modelAccessCapabilities` 均使用平台 ID；视频定义位于各自渠道的 `gatewayModels`，不再依赖固定 `model-gateway` 渠道 ID。默认音频使用 `defaultAudioModel`。New 渠道可混合四类模型，视频仅允许 New/gateway 发布。
+
+视频 `POST /api/v1/model-gateway/media` 表单须包含 `modelId` 和 `file`，服务端按发布项绑定选择媒体访问配置。原视频任务仍按提交时冻结的连接和售价查询结算；删除或修改目录不会把原任务投往新渠道。旧管理 `/api/admin/model-gateway` 和 `/sync` 已由统一管理接口替代，不是当前配置入口。
+
 ## 短剧制作接口（工作区实现，待验收）
 
 均在现有用户鉴权的`/api/v1`路由下，沿用`{code,data,msg}`。本轮未执行接口验收。
@@ -34,7 +57,7 @@ description: 业务接口统一响应结构与前端处理约定
 | GET | `/api/v1/productions/deliveries` | 当前账号跨项目成片记录；`page/pageSize/keyword/type/workspaceId`，type 为合成状态；文件索引有效性与实际播放下载权限分别核对 |
 | GET | `/api/v1/tasks` | 当前账号图/视频/音频/成片任务及已持久镜头历史，按 `page/pageSize/type/status/keyword` 筛选；类型+编号去重，费用取真实流水；不提供自动付费重放 |
 | POST | `/api/v1/productions` | `{workspaceId,title}`；创建后返回文档；同账号同项目重复创建返回已有计划 |
-| POST | `/api/v1/productions/save` | 完整文档含`id/workspaceId/revision/title/synopsis/styleGuide/createdAt/updatedAt/episodes/scenes/assets/shots`；成功返回revision+1文档 |
+| POST | `/api/v1/productions/save` | 完整文档含`id/workspaceId/revision/title/synopsis/styleGuide/createdAt/updatedAt/episodes/scenes/assets/shots`及可选`story`；成功返回revision+1文档 |
 | DELETE | `/api/v1/productions?id=计划ID&revision=版本` | CAS删除计划及四类子记录，成功`data:null`；保留画布/媒体 |
 | GET | `/api/v1/productions/tasks` | `workspaceId/episodeId/status/page/pageSize`；持久图/视频/逐镜配音历史，返回`items,total,page,pageSize,hasMore,summary,shotCosts,historyScope,costScope` |
 | POST | `/api/v1/productions/tasks/retry` | `{workspaceId,recordId,requestId,quoteId?}`；无quoteId先报价，带quoteId确认提交；已受理的同requestId直接恢复原任务 |
@@ -42,6 +65,10 @@ description: 业务接口统一响应结构与前端处理约定
 | GET | `/api/v1/productions/renders/request?requestId=请求ID` | 本人同requestId合成任务；未受理为null，不代表旧提交以后不会到达 |
 | POST | `/api/v1/productions/renders` | `{workspaceId,episodeId,revision,requestId,audioStorageKey,audioGain}`；冻结已保存计划并返回合成任务 |
 | POST | `/api/v1/productions/renders/action` | `{id,action:'retry'或'cancel'}`；未知提交用`{requestId,action:'cancel-request'}`阻挡晚到POST |
+
+新增写作字段：`story` 包含大纲、世界观、长期规则 rules、当前状态 state、分卷章节与历史、设定和关系；分集 `sourceChapterIds` 关联小说原文，`elements` 保存结构化剧本。服务端按元素的角色/场次引用重新生成 `script`；纯文本重写须省略 elements。镜头 `sourceStartSeconds` 指定源视频裁切起点，交付音轨可带 role，delivery 可带 lockedTracks。无效引用、重复标识、越界内容和时间均拒绝，失败不修改已保存版本。字段与限制见[数据库说明](backend-database.md)。
+
+整部作品助手复用平台文字接口，前端限制目录、搜索、分页读取与修改建议协议，用户采用后仍通过普通计划保存接口提交。最多 1/3/6 次调用按用户选择执行，不新增个人密钥或供应商直连接口，也不从模型输出触发任意文件/命令或收费媒体操作。
 
 子记录字段采用camelCase，定义见`model/production.go`和`web/src/app/(user)/canvas/lib/production-types.ts`。主表的账号、创建时间和更新时间由服务器管理；子记录project_id不从客户端采信。仅允许一份完整JSON，请求最多4MiB；未知字段、额外JSON文档、非整数时长/排序被拒绝。
 
@@ -279,20 +306,20 @@ Go 全量、`1115c6f` 独立 TypeScript 与 32 项 Bun 回归、`86b07b0` 完整
 
 ## AutoDL 渠道
 
-- `POST /api/ai/autodl/workflows` 使用上述业务响应结构并要求 Bearer 登录。请求为 `{ channelId, workflowId? }`，渠道 ID 必须指向用户可用的平台 AutoDL 渠道；地址由服务端读取，不接受个人 `baseUrl` 或供应商 API Key。不带工作流 ID 返回平台开放的列表，带 ID 返回对应详情；元数据包含 `uuid`、`name`、`kind` 和详情的 `input_rules`，不返回上游内部节点映射。此项平台链路仍待真实供应商验证，原个人地址查询方式已停用。
-- AutoDL 视频继续使用现有 `/api/v1/videos` 创建、查询及任务响应结构。
+- `POST /api/ai/autodl/workflows` 使用上述业务响应结构并要求 Bearer 登录。请求为 `{ channelId, workflowId? }`，`workflowId` 使用已发布的平台模型 ID，服务端按绑定解析真实 AutoDL UUID；返回列表/详情的 `uuid` 同样投影为平台 ID。地址由服务端读取，不接受个人 `baseUrl` 或供应商 API Key。元数据包含 `uuid`、`name`、`kind` 和详情的 `input_rules`，不返回上游内部节点映射。真实供应商链路仍待验收。
+- 统一目录的新视频发布仅支持 New/gateway；不从 AutoDL 元数据入口发布视频或绕过专用报价。
 - `/api/v1/audio/speech` 是 AI 协议代理入口。AutoDL 成功时返回 `{ provider: "autodl", audio_url, mime_type }`；失败仍使用现有 `Fail` 业务结构。其他语音协议的响应保持原样。
 - 现有 `/api/v1/canvas/audio-tasks` 消费 AutoDL 的上游音频 URL，返回既有任务结构，不新增结果下载或转存。
 
 ## 渠道自定传参转译
 
-- 沿用 `/api/v1/images/generations`、`/api/v1/images/edits`、`/api/v1/audio/speech`、`/api/v1/videos` 及现有画布任务入口。命中自定义的账号请求携带 `{ model, n, _parameterTranslation: { kind, variables } }`；视频另携带面板 `seconds`，沿用现有按秒费用计算。`kind` 为 `image`、`video`、`audio`。
-- `_parameterTranslation` 是系统内部负载。后端只按已授权的平台渠道读取管理员保存的协议原文，转译后只向供应商发送配置里的方法、地址、请求头、查询参数和请求体；不读取用户个人协议，不允许浏览器回退直连。
+- 统一发布只允许无固定 `requestOptions` 的 Images 图片或 Speech 音频使用高级转译，文字和视频不能通过该入口发布。请求沿用相应 Images/Speech 与画布任务接口，携带 `{ model, n, _parameterTranslation: { kind, variables } }`，`model` 为平台 ID，`kind` 必须与发布项一致。
+- `_parameterTranslation` 是系统内部负载。后端按已授权的平台绑定读取管理员规则，脚本名称和出站变量中的型号使用真实 `upstreamModel`，账本保留平台 ID；不读取用户个人协议，不允许浏览器直连回退。公开 `parameterTranslationModels` 只列平台 ID，不返回脚本或密钥。
 - 图片 JSON 结果归一为 `{ data: [{ url }] }`；音频 URL 归一为 `{ provider: "parameter-translation", audio_url }`。配置直接返回文件时沿用二进制响应及 MIME。失败仍用现有 `Fail` 业务结构。
-- 视频沿用现有任务响应，增加 `parameter_translation: true` 标记；私有查询快照和公共渠道脚本不随响应返回。创建、查询、完成和失败均进入现有任务管理，失败不重发默认请求。
+- 既有转译任务的私有查询快照不公开；失败不重发默认请求。当前新视频调用使用通用视频报价和冻结任务链路，不新增视频转译发布入口。
 # 模型中间件接口补充
 
-画布专用接口仍使用`{code,data,msg}`。管理员`GET/PUT /api/admin/model-gateway`读取/保存连接及售价，`POST /api/admin/model-gateway/sync`同步目录。密钥不回传，空字符串保留；中间件目录只能同步获得。公开`/api/settings`追加`protocol=gateway`渠道，`gatewayModels`含能力、原价档位、零售`sale.tiers`和展示备注，`modelCosts.billingUnit=token`不能再乘时长。
+画布专用接口仍使用`{code,data,msg}`。管理入口已统一为上文 `/api/admin/model-access`，目录读取按指定 gateway 渠道进行；各公开渠道的 `gatewayModels` 含能力、原价档位、零售 `sale` 和展示备注。`modelCosts.billingUnit` 根据发布视频的 token/second/call 规则生成，Token 预扣概览不能再乘时长。下文中间件规格与既有任务合同保留。
 
 计费模式由已发布模型的`pricing.tokenMode`决定，不由浏览器自行指定价格或用量：
 

@@ -50,8 +50,11 @@ func GetUserCanvasImageTask(userID string, id string) (model.CanvasImageTask, bo
 	}
 	var task model.CanvasImageTask
 	err = db.First(&task, "user_id = ? AND id = ?", userID, id).Error
-	if err != nil {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return model.CanvasImageTask{}, false, nil
+	}
+	if err != nil {
+		return model.CanvasImageTask{}, false, err
 	}
 	return task, true, nil
 }

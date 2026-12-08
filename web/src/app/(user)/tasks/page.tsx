@@ -14,7 +14,7 @@ import { formatCredits } from "@/lib/wallet-display";
 const types = [{ value: "", label: "全部类型" }, { value: "image", label: "图片生成" }, { value: "video", label: "视频生成" }, { value: "audio", label: "音频生成" }, { value: "render", label: "成片合成" }];
 const states = [{ value: "all", label: "全部任务" }, { value: "active", label: "进行中" }, { value: "attention", label: "需要关注" }, { value: "completed", label: "已完成" }, { value: "failed", label: "失败" }, { value: "cancelled", label: "已停止" }, { value: "unknown", label: "结果未知" }];
 const labels: Record<string, string> = { queued: "排队中", submitting: "提交中", processing: "处理中", running: "生成中", in_progress: "生成中", completed: "已完成", failed: "失败", cancelled: "已停止", unknown: "结果未知" };
-const billingLabels: Record<string, string> = { reserved: "已预扣", pending_usage: "等待用量", pending_balance: "等待补扣", settled: "已结算", released: "已退回", charged: "已扣款", no_charge: "合成本身不扣算力", unknown: "费用未知" };
+const billingLabels: Record<string, string> = { reserved: "已预扣", submission_unknown: "任务待核对 · 保留预扣", pending_usage: "等待用量", pending_balance: "等待补扣", settled: "已结算", released: "已退回", charged: "已扣款", no_charge: "合成本身不扣算力", unknown: "费用未知" };
 const icons = { image: Image, video: Video, audio: Music2, render: Film };
 const activeStates = new Set(["queued", "submitting", "processing", "running", "in_progress"]);
 const amount = (value: number | null) => value === null ? "未知" : `${formatCredits(value)} 点`;

@@ -79,7 +79,9 @@ func TestModelProtocolChannelFlow(t *testing.T) {
 			test.body = firstNonEmpty(test.body, `{"model":"future-model"}`)
 			test.wantBody = firstNonEmpty(test.wantBody, test.body)
 			channel := model.ModelChannel{ID: "channel", Name: "fixture", Protocol: test.protocol, BaseURL: "https://upstream.invalid", APIKey: "remote-key", Models: []string{test.modelName}, Enabled: true, Weight: 1}
-			if _, err := repository.SaveSettings(model.Settings{Private: model.PrivateSetting{Channels: []model.ModelChannel{channel}}, Public: model.PublicSetting{ModelChannel: model.PublicModelChannelSetting{AvailableModels: []string{test.modelName}, ModelCosts: []model.ModelCost{{Model: test.modelName, Credits: 0}}}}}, "fixture"); err != nil {
+			kind,mode:="text","chat";if strings.HasPrefix(test.endpoint,"/images/"){kind,mode="image","images"};if test.endpoint=="/audio/speech"{kind,mode="audio","speech"}
+			published:=model.PublishedModel{ID:"published-fixture",Name:"fixture",Kind:kind,APIMode:mode,ChannelID:channel.ID,UpstreamModel:test.modelName,Enabled:true,Capabilities:model.ModelAccessCapabilities{ImageEdit:true,MaxImages:4}}
+			if _, err := repository.SaveSettings(model.Settings{Private: model.PrivateSetting{Channels: []model.ModelChannel{channel},ModelAccess:model.ModelAccessSetting{Enabled:true,Models:[]model.PublishedModel{published}}}}, "fixture"); err != nil {
 				t.Fatal(err)
 			}
 			key, localID := channel.APIKey, ""
@@ -109,8 +111,23 @@ func TestModelProtocolChannelFlow(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: &protocolResponseBody{Reader: strings.NewReader(payload), closed: &closed}}, nil
 			})
+			if test.endpoint=="/videos" {
+				// These protocols remain adapter contracts. The public video entry now
+				// requires the New/gateway quote and immutable submission snapshot.
+				path:=resolveAIProxyPath(channel,test.modelName,"/videos")
+				body,contentType,err:=normalizeVideoCreateBody([]byte(test.body),"application/json",test.modelName,channel,path);if err!=nil{t.Fatal(err)}
+				req,err:=http.NewRequest(http.MethodPost,service.BuildModelChannelURL(channel,path),strings.NewReader(string(body)));if err!=nil{t.Fatal(err)};req.Header.Set("Content-Type",contentType);service.SetModelChannelAuthHeader(req,channel)
+				payload,status,err:=doAIRequest(req,channel);if err!=nil||status!=200{t.Fatalf("adapter request: status=%d err=%v",status,err)}
+				transformed:=transformVideoCreatePayload(payload,req,channel,test.modelName);message:=readVideoCreateErrorMessage(payload,transformed,channel,test.modelName)
+				if test.message!=""{if message!=test.message{t.Fatalf("adapter error=%q want=%q",message,test.message)}}else{
+					parsed:=parseVideoTaskPayload(transformed,test.modelName);if message!=""||parsed.UpstreamTaskID!="upstream-job"||parsed.Status!="processing"{t.Fatalf("adapter create: %+v %s",parsed,message)}
+					if test.pollPath!=""{path=resolveAIProxyPath(channel,test.modelName,"/videos/"+parsed.UpstreamTaskID);req,err=http.NewRequest(http.MethodGet,resolveAIProxyURL(channel,test.modelName,path),nil);if err!=nil{t.Fatal(err)};service.SetModelChannelAuthHeader(req,channel);payload,status,err=doAIRequest(req,channel);if err!=nil||status!=200{t.Fatalf("adapter poll: status=%d err=%v",status,err)};parsed=parseVideoTaskPayload(transformVideoStatusPayload(payload,req,channel,test.modelName),test.modelName);if parsed.Status!="completed"||parsed.VideoURL!="https://media.invalid/video"{t.Fatalf("adapter poll: %+v",parsed)}}
+				}
+				if calls!=wantCalls||closed!=calls{t.Fatalf("requests/closed=%d/%d want=%d",calls,closed,wantCalls)};return
+			}
 			taskID := "client_video_task_" + test.name
-			request := httptest.NewRequest(http.MethodPost, test.endpoint, strings.NewReader(test.body))
+			requestBody:=map[string]any{};_ = json.Unmarshal([]byte(test.body),&requestBody);requestBody["model"]=published.ID;encoded,_:=json.Marshal(requestBody)
+			request := httptest.NewRequest(http.MethodPost, test.endpoint, strings.NewReader(string(encoded)))
 			request.Header.Set("Content-Type", "application/json")
 			request.Header.Set("X-Model-Channel-ID", channel.ID)
 			request.Header.Set(userModelChannelHeader, localID)
@@ -174,15 +191,14 @@ func TestModelProtocolChannelFlow(t *testing.T) {
 	}
 	for _, test := range []struct {
 		name, modelName string
-		available       []string
-		costs           []model.ModelCost
+		enabled bool
 	}{
-		{name: "unlisted model", modelName: "hidden-model", available: []string{"future-model"}, costs: []model.ModelCost{{Model: "hidden-model", Credits: 0}}},
-		{name: "model without price", modelName: "future-model", available: []string{"future-model"}},
+		{name: "unlisted model", modelName: "hidden-model",enabled:true},
+		{name: "unpublished draft", modelName: "future-model"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			channel := model.ModelChannel{ID: "blocked-channel", Protocol: "openai", BaseURL: "https://upstream.invalid", APIKey: "fixture-key", Models: []string{"future-model", "hidden-model"}, Enabled: true, Weight: 1}
-			settings := model.Settings{Private: model.PrivateSetting{Channels: []model.ModelChannel{channel}}, Public: model.PublicSetting{ModelChannel: model.PublicModelChannelSetting{AvailableModels: test.available, ModelCosts: test.costs}}}
+			settings := model.Settings{Private: model.PrivateSetting{Channels: []model.ModelChannel{channel},ModelAccess:model.ModelAccessSetting{Enabled:true,Models:[]model.PublishedModel{{ID:"future-model",UpstreamModel:"upstream",ChannelID:channel.ID,Kind:"text",APIMode:"chat",Enabled:test.enabled,Credits:2}}}}}
 			if _, err := repository.SaveSettings(settings, "fixture"); err != nil {
 				t.Fatal(err)
 			}

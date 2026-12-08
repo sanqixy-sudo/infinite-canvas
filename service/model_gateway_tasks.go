@@ -39,6 +39,11 @@ type gatewayQuoteClaims struct {
 }
 
 type gatewayTaskSnapshot struct {
+	ChannelID string `json:"channelId,omitempty"`
+	KeyID string `json:"keyId,omitempty"`
+	UpstreamModel string `json:"upstreamModel,omitempty"`
+	UpstreamRevision string `json:"upstreamRevision,omitempty"`
+	ConnectionType string `json:"connectionType,omitempty"`
 	BaseURL string `json:"baseUrl"`
 	APIKey string `json:"apiKey"`
 	Request gm.Request `json:"request"`
@@ -109,7 +114,7 @@ func GatewayTaskByRequest(ctx context.Context, requestID string) (map[string]any
 }
 
 func gatewayDefinition(cfg model.GatewaySettings, req gm.Request) (gm.ModelDefinition, model.GatewaySale, error) {
-	if !cfg.Enabled || cfg.APIKey == "" || cfg.BaseURL == "" { return gm.ModelDefinition{},model.GatewaySale{},safeMessageError{message:"模型中间件尚未启用"} }
+	if !cfg.Enabled || cfg.APIKey == "" || cfg.BaseURL == "" { return gm.ModelDefinition{},model.GatewaySale{},safeMessageError{message:"模型接入尚未启用"} }
 	i := slices.IndexFunc(cfg.Catalog,func(d gm.ModelDefinition) bool { return d.ID == req.Model })
 	p := slices.IndexFunc(cfg.Models,func(p model.GatewayPolicy) bool { return p.Model == req.Model && p.Enabled })
 	if i<0 || p<0 { return gm.ModelDefinition{},model.GatewaySale{},safeMessageError{message:"模型尚未发布或已下架"} }
@@ -127,8 +132,10 @@ func gatewayRequestBilling(cfg model.GatewaySettings,req gm.Request)(gatewayBill
 
 func QuoteGatewayTask(ctx context.Context, req gm.Request) (map[string]any,error) {
 	user,err := commerceUser(ctx,false); if err != nil { return nil,err }
+	if !UserCanUseRemoteModelChannel(user){return nil,safeMessageError{message:"当前账号未开放云端渠道"}}
 	s,err := repository.GetSettings(); if err != nil { return nil,err }
-	billing,err:=gatewayRequestBilling(s.Private.Gateway,req);if err!=nil{return nil,err}
+	cfg,_,_,err:=modelAccessVideoConfig(s,req.Model);if err!=nil{return nil,err}
+	billing,err:=gatewayRequestBilling(cfg,req);if err!=nil{return nil,err}
 	reserve,err := billing.reserveAmount(); if err != nil { return nil,err }
 	expires := time.Now().Add(5*time.Minute)
 	claims := gatewayQuoteClaims{UserID:user.ID, Hash:gatewayHash(req), Revision:req.Revision, gatewayBilling:billing, RegisteredClaims:jwt.RegisteredClaims{Audience:jwt.ClaimStrings{"gateway-quote"}, ExpiresAt:jwt.NewNumericDate(expires)}}
@@ -144,21 +151,27 @@ func SubmitGatewayTask(ctx context.Context, req GatewaySubmit) (map[string]any,e
 	if old,found,err := repository.GetUserVideoTask(user.ID,id); err != nil { return nil,err } else if found {
 		if old.GatewayRequestHash != hash { return nil,safeMessageError{message:"同一任务标识不能提交不同内容"} }; return VideoTaskResponse(old),nil
 	}
+	if !UserCanUseRemoteModelChannel(user){return nil,safeMessageError{message:"当前账号未开放云端渠道"}}
 	var claims gatewayQuoteClaims
 	_,err = jwt.ParseWithClaims(req.QuoteID,&claims,func(_ *jwt.Token)(any,error){ return []byte(config.Cfg.JWTSecret),nil },jwt.WithValidMethods([]string{"HS256"}),jwt.WithAudience("gateway-quote"),jwt.WithExpirationRequired())
 	if err != nil || claims.UserID != user.ID || claims.Hash != gatewayHash(req.Request) || claims.Revision != req.Revision { return nil,safeMessageError{message:"报价已失效或请求已改变，请重新提交"} }
 	s,err := repository.GetSettings(); if err != nil { return nil,err }
-	currentBilling,err:=gatewayRequestBilling(s.Private.Gateway,req.Request);if err!=nil{return nil,err};if gatewayHash(currentBilling)!=gatewayHash(claims.gatewayBilling){return nil,safeMessageError{message:"规格或售价已变化，请重新报价确认"}}
+	cfg,published,channel,err:=modelAccessVideoConfig(s,req.Model);if err!=nil{return nil,err}
+	currentBilling,err:=gatewayRequestBilling(cfg,req.Request);if err!=nil{return nil,err};if gatewayHash(currentBilling)!=gatewayHash(claims.gatewayBilling){return nil,safeMessageError{message:"规格或售价已变化，请重新报价确认"}}
 	reserve,err := claims.reserveAmount(); if err != nil { return nil,err }
 	// Namespace request IDs by account; middleware never receives a browser-selected shared ID.
 	upstream := req.Request; upstream.RequestID = id
-	snapshot := gatewayTaskSnapshot{BaseURL:s.Private.Gateway.BaseURL,APIKey:s.Private.Gateway.APIKey,Request:upstream,Source:req.Source,SourceID:req.SourceID,CanvasID:req.CanvasID,gatewayBilling:claims.gatewayBilling}
+	snapshot := gatewayTaskSnapshot{ChannelID:channel.ID,UpstreamModel:published.UpstreamModel,UpstreamRevision:published.Video.Definition.Revision,ConnectionType:cfg.ConnectionType,BaseURL:cfg.BaseURL,APIKey:cfg.APIKey,Request:upstream,Source:req.Source,SourceID:req.SourceID,CanvasID:req.CanvasID,gatewayBilling:claims.gatewayBilling}
 	data,_ := json.Marshal(snapshot); body,_ := json.Marshal(req.Request)
-	task := model.VideoTask{ID:id,UserID:user.ID,Model:req.Model,ChannelID:"model-gateway",ChannelName:"模型中间件",Source:req.Source,SourceID:req.SourceID,CanvasID:req.CanvasID,Status:"queued",BillingStatus:"reserved",ReservedCredits:reserve,GatewaySnapshot:string(data),GatewayRequestHash:hash,RequestBody:string(body),Seconds:strconv.Itoa(req.Parameters.Duration),Size:req.Parameters.Resolution,CreatedAt:now(),UpdatedAt:now()}
+	task := model.VideoTask{ID:id,UserID:user.ID,Model:req.Model,ChannelID:channel.ID,ChannelName:channel.Name,Source:req.Source,SourceID:req.SourceID,CanvasID:req.CanvasID,Status:"queued",BillingStatus:"reserved",ReservedCredits:reserve,GatewaySnapshot:string(data),GatewayRequestHash:hash,RequestBody:string(body),Seconds:strconv.Itoa(req.Parameters.Duration),Size:req.Parameters.Resolution,CreatedAt:now(),UpdatedAt:now()}
 	task.RetryOf, task.Attempt = req.retryOf, max(1, req.attempt)
 	task.TeamApprovalID,task.BillingUnit=req.teamApprovalID,claims.Unit
 	entry := model.CreditLog{ID:newID("credit"),UserID:user.ID,Type:model.CreditLogTypeAIConsume,Amount:-reserve,RelatedID:id,Remark:"模型生成预扣；按冻结规格规则多退少补",Extra:string(body),CreatedAt:task.CreatedAt}
-	task,created,err := repository.ReserveGatewayTask(task,entry)
+	task,created,err := repository.ReserveGatewayTask(task,entry,func(accepted *model.VideoTask){
+		selected:=SelectModelChannelDispatch(channel)
+		snapshot.APIKey,snapshot.KeyID=selected.APIKey,selected.SelectedKeyID
+		frozen,_:=json.Marshal(snapshot);accepted.GatewaySnapshot=string(frozen)
+	})
 	if err != nil { if errors.Is(err,repository.ErrGatewayBalance)||errors.Is(err,repository.ErrGatewayConflict)||errors.Is(err,repository.ErrTeamBudget)||errors.Is(err,repository.ErrTeamCanvasTask){ return nil,safeMessageError{message:err.Error()} };return nil,err }
 	if created {
 		// Dispatch/recovery is owned by the durable poller, independent of the browser connection.
@@ -176,6 +189,7 @@ func PollGatewayVideoTask(ctx context.Context,task model.VideoTask)(VideoTaskPol
 		result:=gm.TaskResult{ID:task.UpstreamTaskID,RequestID:task.ID,Status:task.Status,BillingStatus:"usage_available",VideoURL:task.VideoURL,Error:task.Error,Progress:task.Progress,Usage:usage}
 		return VideoTaskPollUpdate{GatewayResult:&result},nil
 	}
+	if snapshot.ConnectionType == "new-api" { return pollDirectNewVideo(ctx, task, snapshot) }
 	cfg := model.GatewaySettings{BaseURL:snapshot.BaseURL,APIKey:snapshot.APIKey}
 	path := "/v1/tasks/by-request/"+url.PathEscape(task.ID)
 	if task.UpstreamTaskID!="" { path="/v1/tasks/"+url.PathEscape(task.UpstreamTaskID) }
@@ -184,13 +198,15 @@ func PollGatewayVideoTask(ctx context.Context,task model.VideoTask)(VideoTaskPol
 	var remote gatewayHTTPError
 	if errors.As(err,&remote) && remote.Status==404 && task.UpstreamTaskID=="" {
 		// Gateway's persistent request-id deduplication makes crash recovery safe.
-		err = gatewayCall(ctx,cfg,"POST","/v1/tasks",snapshot.Request,&result)
+		request:=snapshot.Request;if snapshot.UpstreamModel!=""{request.Model=snapshot.UpstreamModel;request.Revision=snapshot.UpstreamRevision}
+		err = gatewayCall(ctx,cfg,"POST","/v1/tasks",request,&result)
 		if errors.As(err,&remote) && (remote.Status==400 || remote.Status==409 || remote.Status==422) {
 			result = gm.TaskResult{RequestID:task.ID,Status:"failed",BillingStatus:"not_billable",Error:"模型能力或价格版本已变化，请同步后重新生成"}; err=nil
 		}
 	}
 	if err!=nil { return VideoTaskPollUpdate{},err }
-	if result.RequestID!=task.ID || (result.Model!="" && result.Model!=task.Model) || (result.VariantID!="" && result.VariantID!=snapshot.VariantID) { return VideoTaskPollUpdate{},errors.New("中间件任务归属或规格不一致") }
+	expectedModel:=task.Model;if snapshot.UpstreamModel!=""{expectedModel=snapshot.UpstreamModel}
+	if result.RequestID!=task.ID || (result.Model!="" && result.Model!=expectedModel) || (result.VariantID!="" && result.VariantID!=snapshot.VariantID) { return VideoTaskPollUpdate{},errors.New("中间件任务归属或规格不一致") }
 	return VideoTaskPollUpdate{GatewayResult:&result},nil
 }
 
@@ -200,6 +216,7 @@ func applyGatewayPoll(task model.VideoTask,update VideoTaskPollUpdate) error {
 	task.UpdatedAt,task.LastPolledAt=now(),now(); task.UpstreamTaskID=r.ID
 	task.Status=NormalizeVideoTaskStatus(r.Status); if task.Status=="" { task.Status="in_progress" }
 	task.Progress=clampProgress(r.Progress); task.Error=r.Error
+	if r.BillingStatus == "submission_unknown" { task.BillingStatus = r.BillingStatus }
 	if r.VideoURL!="" { task.VideoURL=r.VideoURL }
 	b,_:=json.Marshal(r);task.LastResponse=string(b)
 	var amount *float64
@@ -208,9 +225,8 @@ func applyGatewayPoll(task model.VideoTask,update VideoTaskPollUpdate) error {
 		var snapshot gatewayTaskSnapshot
 		if err:=json.Unmarshal([]byte(task.GatewaySnapshot),&snapshot);err!=nil{return err}
 		task.CompletedAt=now();task.BillingStatus="pending_usage"
-		_,usageErr:=snapshot.actualAmount(r.Usage)
+		actual,usageErr:=snapshot.actualAmount(r.Usage)
 		if r.BillingStatus=="usage_available" && usageErr==nil {
-			actual,err:=snapshot.actualAmount(r.Usage);if err!=nil{return err}
 			task.ActualTokens=r.Usage.TotalTokens;task.ActualInputTokens=r.Usage.InputTokens;task.ActualOutputTokens=r.Usage.OutputTokens
 			task.ActualUnits=r.Usage.Units
 			task.BillingStatus="settled";amount=&actual

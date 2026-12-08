@@ -46,7 +46,7 @@ func UploadGatewayMedia(w http.ResponseWriter,r *http.Request){
 	if err:=r.ParseMultipartForm(8<<20);err!=nil{Fail(w,"文件过大或上传格式错误");return}
 	if r.MultipartForm!=nil{defer r.MultipartForm.RemoveAll()}
 	file,header,err:=r.FormFile("file");if err!=nil{Fail(w,"请选择参考素材");return};defer file.Close()
-	result,err:=service.UploadGatewayMedia(r.Context(),file,header);if err!=nil{FailError(w,err);return};OK(w,result)
+	result,err:=service.UploadGatewayMedia(r.Context(),file,header,r.FormValue("modelId"));if err!=nil{FailError(w,err);return};OK(w,result)
 }
 
 func GatewayMediaContent(w http.ResponseWriter,r *http.Request,id string){

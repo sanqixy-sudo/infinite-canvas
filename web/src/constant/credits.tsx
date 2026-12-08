@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 import { Zap } from "lucide-react";
-import { gatewaySaleFor, gatewayVariants, type GatewayParameters, type GatewayReferenceMode, type PublishedGatewayModel } from "@/lib/model-gateway";
+import { gatewayResolution, gatewaySaleFor, gatewayVariants, type GatewayParameters, type GatewayReferenceMode, type PublishedGatewayModel } from "@/lib/model-gateway";
 
 export function CreditSymbol({ className, ...props }: ComponentProps<"span">) {
     return (
@@ -36,12 +36,16 @@ function roundCredits(amount: number) {
     return Math.round((amount + Number.EPSILON * Math.max(1, Math.abs(amount))) * 100) / 100;
 }
 
+function sameCreditRate(left: number | undefined, right: number | undefined) {
+    return typeof left === "number" && typeof right === "number" && Number.isFinite(left) && Number.isFinite(right) && Math.abs(left - right) <= 1e-10 * Math.max(1, Math.abs(left), Math.abs(right));
+}
+
 export function requestCreditCost(options: { channelMode: string; modelCosts?: ModelCreditCost[]; model: string; count?: string | number; seconds?: string | number; hasReferenceVideo?: boolean; resolution?: string; ratio?: string; referenceMode?: GatewayReferenceMode; generateAudio?: boolean }): number | null {
     if (options.channelMode !== "remote") return 0;
     const entry = options.modelCosts?.find((item) => item.model === options.model);
     if (entry?.gateway) {
         const model = entry.gateway;
-        const params = { resolution: options.resolution ? options.resolution.replace(/p$/i, "") + "p" : undefined, ratio: options.ratio, duration: options.seconds === undefined ? undefined : Number(options.seconds), generateAudio: options.generateAudio };
+        const params = { resolution: options.resolution ? gatewayResolution(options.resolution) : undefined, ratio: options.ratio, duration: options.seconds === undefined ? undefined : Number(options.seconds), generateAudio: options.generateAudio };
         const candidates = model.variants?.length ? gatewayVariants(model, params, options.referenceMode) : [{ id: "", capabilities: model.capabilities }];
         if (!candidates.length) return null;
         const amounts = candidates.map((variant) => {
@@ -57,7 +61,7 @@ export function requestCreditCost(options: { channelMode: string; modelCosts?: M
     }
     if (entry?.billingUnit === "token") {
         if (entry.tokenMode !== "total_tokens" && entry.tokenMode !== "input_output_tokens") return null;
-        const tier = entry.tiers?.find((item) => item.resolution === options.resolution?.replace(/p$/i, "") + "p");
+        const tier = entry.tiers?.find((item) => item.resolution === (options.resolution ? gatewayResolution(options.resolution) : undefined));
         if (options.resolution && !tier) return null;
         const candidates = tier ? [tier] : entry.tiers?.length ? entry.tiers : [entry];
         if (entry.tokenMode === "input_output_tokens") {
@@ -96,7 +100,7 @@ export function gatewayQuoteMatches(quote: TokenQuote, model: PublishedGatewayMo
     const price = hasReferenceVideo ? tier?.withVideoCredits : tier?.withoutVideoCredits;
     const units = sale.unit === "call" ? 1 : parameters.duration;
     const source = model.variants?.find((v) => v.id === variantId)?.pricing.quantitySource || model.pricing.quantitySource;
-    return quote.unit === sale.unit && quote.quantitySource === source && quote.reserveUnits === units && typeof price === "number" && Number.isFinite(price) && quote.unitPriceCredits === price && Math.abs(quote.reserveCredits - roundCredits(price * units)) <= 0.0100001;
+    return quote.unit === sale.unit && quote.quantitySource === source && quote.reserveUnits === units && typeof price === "number" && Number.isFinite(price) && sameCreditRate(quote.unitPriceCredits, price) && Math.abs(quote.reserveCredits - roundCredits(price * units)) <= 0.0100001;
 }
 
 export function tokenQuoteMatches(quote: TokenQuote, cost: ModelCreditCost, resolution: string, hasReferenceVideo: boolean) {
@@ -104,10 +108,9 @@ export function tokenQuoteMatches(quote: TokenQuote, cost: ModelCreditCost, reso
     const tier = cost.tiers?.find((item) => item.resolution === resolution);
     if (!tier || quote.tokenMode !== cost.tokenMode) return false;
     const kind = hasReferenceVideo ? "withVideo" : "withoutVideo";
-    const equal = (left: number | undefined, right: number | undefined) => typeof left === "number" && typeof right === "number" && Number.isFinite(left) && Number.isFinite(right) && Math.abs(left - right) <= 1e-10 * Math.max(1, Math.abs(left), Math.abs(right));
     const pricesMatch = cost.tokenMode === "input_output_tokens"
-        ? equal(quote.inputPriceCreditsPerMillion, tier[`${kind}InputCreditsPerMillion`]) && equal(quote.outputPriceCreditsPerMillion, tier[`${kind}OutputCreditsPerMillion`]) && quote.reserveInputTokens === cost.reserveInputTokens && quote.reserveOutputTokens === cost.reserveOutputTokens
-        : equal(quote.unitPriceCreditsPerMillion, tier[`${kind}CreditsPerMillion`]) && quote.reserveTokens === cost.reserveTokens;
+        ? sameCreditRate(quote.inputPriceCreditsPerMillion, tier[`${kind}InputCreditsPerMillion`]) && sameCreditRate(quote.outputPriceCreditsPerMillion, tier[`${kind}OutputCreditsPerMillion`]) && quote.reserveInputTokens === cost.reserveInputTokens && quote.reserveOutputTokens === cost.reserveOutputTokens
+        : sameCreditRate(quote.unitPriceCreditsPerMillion, tier[`${kind}CreditsPerMillion`]) && quote.reserveTokens === cost.reserveTokens;
     const reserve = requestCreditCost({ channelMode: "remote", model: cost.model, modelCosts: [cost], resolution, hasReferenceVideo });
     // 规则与费率必须一致；金额允许浮点数在半分边界产生的一分舍入差，以服务端精确金额为准。
     return pricesMatch && reserve !== null && Number.isFinite(quote.reserveCredits) && quote.reserveCredits >= 0 && Math.abs(quote.reserveCredits - reserve) <= 0.0100001;

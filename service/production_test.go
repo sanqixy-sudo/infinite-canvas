@@ -83,6 +83,46 @@ func TestProductionDocumentAtomicityAndOwnership(t *testing.T) {
 		if err != nil { t.Fatal(err) }
 		return string(raw)
 	}
+	t.Run("novel and screenplay references survive account save and reject dangling edits", func(t *testing.T) {
+		makeCanvas(owner, "story-root", "")
+		storyDoc, err := CreateCurrentUserProduction(owner, "story-root", "小说改编")
+		if err != nil { t.Fatal(err) }
+		storyDoc.Story = &model.ProductionStory{Outline: "重逢", World: "海边小城", Chapters: []model.ProductionChapter{{ID: "chapter-one", Title: "归来", Summary: "多年后重逢", Content: "她回来了。", Versions: []model.ProductionChapterVersion{{ID: "chapter-version", Title: "归来", Content: "旧稿", CreatedAt: now()}}}}, Notes: []model.ProductionStoryNote{{ID: "secret", Kind: "foreshadow", Title: "钥匙", Content: "结尾开门", Status: "open"}}, Relations: []model.ProductionStoryRelation{{ID: "knows", FromID: "actor", ToID: "secret", Label: "持有钥匙"}}}
+		storyDoc.Assets = []model.ProductionAsset{{ID: "actor", Kind: "character", Title: "主角"}}
+		storyDoc.Episodes = []model.ProductionEpisode{{ID: "adaptation", Title: "第一集", Script: "【场景】海边", SourceChapterIDs: []string{"chapter-one"}}}
+		storyDoc.Shots=[]model.ProductionShot{{ID:"story-shot",EpisodeID:"adaptation",Title:"归来",Seconds:3,SourceStartSeconds:1.5,Status:"draft"}}
+		storyDoc.Story.Chapters[0].Content="　　她回来了。\n"; storyDoc.Story.Rules="克制"; storyDoc.Story.State="归来之前"; storyDoc.Story.Chapters[0].Volume="第一卷"
+		storyDoc.Episodes[0].Elements=[]model.ProductionScriptElement{{ID:"speaker",Type:"character",CharacterID:"actor"},{ID:"line",Type:"dialogue",Text:"我回来了"}}
+		saved, err := SaveCurrentUserProduction(owner, *storyDoc)
+		if err != nil { t.Fatal(err) }
+		loaded, err := CurrentUserProduction(owner, "story-root")
+		if err != nil || loaded == nil || loaded.Story == nil { t.Fatalf("story missing: %+v / %v", loaded, err) }
+		if loaded.Story.Chapters[0].Content != "　　她回来了。\n" || loaded.Story.Chapters[0].Versions[0].Content != "旧稿" || loaded.Story.Relations[0].ToID != "secret" || len(loaded.Episodes[0].SourceChapterIDs) != 1 || loaded.Episodes[0].SourceChapterIDs[0] != "chapter-one" { t.Fatalf("story round trip lost data: %+v", loaded) }
+		if loaded.Shots[0].SourceStartSeconds!=1.5 || loaded.Story.Rules!="克制" || loaded.Story.State!="归来之前" || loaded.Story.Chapters[0].Volume!="第一卷" || len(loaded.Episodes[0].Elements)!=2 || !strings.Contains(loaded.Episodes[0].Script,"主角：") {t.Fatal("structured writing fields lost after account save")}
+		before, _ := json.Marshal(loaded)
+		for _, change := range []func(*model.ProductionDocument){
+			func(d *model.ProductionDocument) { d.Story.Chapters = nil },
+			func(d *model.ProductionDocument) { d.Story.Relations[0].FromID = "foreign-actor" },
+			func(d *model.ProductionDocument) { d.Story.Relations[0].ToID = "actor" },
+			func(d *model.ProductionDocument) { d.Story.Chapters[0].ID = "actor" },
+			func(d *model.ProductionDocument) { d.Story.Notes[0].Kind = "unknown" },
+			func(d *model.ProductionDocument) { d.Story.Chapters[0].Versions[0].CreatedAt = "invalid" },
+			func(d *model.ProductionDocument) { d.Episodes[0].SourceChapterIDs = []string{"chapter-one", "chapter-one"} },
+		} {
+			var invalid model.ProductionDocument
+			if err := json.Unmarshal(before, &invalid); err != nil { t.Fatal(err) }
+			change(&invalid)
+			if _, err := SaveCurrentUserProduction(owner, invalid); err == nil { t.Fatal("invalid story was saved") }
+		}
+		unchanged, _ := CurrentUserProduction(owner, "story-root")
+		after, _ := json.Marshal(unchanged)
+		if string(before) != string(after) { t.Fatal("failed story save changed persisted document") }
+		if foreign, err := CurrentUserProduction(other, "story-root"); err != nil || foreign != nil { t.Fatal("novel leaked to another account") }
+		saved.Story = nil; saved.Episodes[0].SourceChapterIDs = nil
+		if _, err := SaveCurrentUserProduction(owner, *saved); err != nil { t.Fatal(err) }
+		cleared, _ := CurrentUserProduction(owner, "story-root")
+		if cleared.Story != nil || len(cleared.Episodes[0].SourceChapterIDs) != 0 { t.Fatal("cleared story was restored by persistence") }
+	})
 	t.Run("stale revision cannot change any table", func(t *testing.T) {
 		before := snapshot()
 		stale := load()

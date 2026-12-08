@@ -1,5 +1,7 @@
 "use client";
 
+import { modelNameForConfig } from "@/lib/model-access";
+
 import { App, Button, Form, Input, Modal, Select, Switch } from "antd";
 import { useEffect, useRef, useState } from "react";
 
@@ -60,10 +62,10 @@ export function AppConfigModal() {
     const modelConfig = effectiveConfig;
     const canUseUserStorageProvider = allowUserStorageProvider;
     const audioModel = modelConfig.audioModel;
-    const glmTts = isGlmTtsModel(audioModel);
     const audioConfig = { ...modelConfig, model: audioModel, activeChannelId: modelConfig.audioChannelId };
+    const glmTts = isGlmTtsModel(modelNameForConfig(audioConfig, audioModel));
     const grokTts = isGrok2APITtsConfig(audioConfig, audioModel);
-    const geminiTts = isGeminiTtsModel(audioModel) && isGeminiConfig(audioConfig, audioModel);
+    const geminiTts = isGeminiTtsModel(modelNameForConfig(audioConfig, audioModel)) && isGeminiConfig(audioConfig, audioModel);
 
     useEffect(() => {
         setUserStorage(loadUserS3StorageProvider() || defaultUserStorageProvider());
@@ -258,15 +260,15 @@ export function AppConfigModal() {
                             <Form.Item label="默认 Gemini 音色" className="mb-4">
                                 <Select showSearch optionFilterProp="label" value={normalizeGeminiTtsVoice(config.geminiTtsVoice)} options={geminiTtsVoiceOptions} onChange={(value) => updateConfig("geminiTtsVoice", value)} />
                             </Form.Item>
-                        ) : isMimoPresetTtsModel(audioModel) ? (
+                        ) : isMimoPresetTtsModel(modelNameForConfig(audioConfig, audioModel)) ? (
                             <Form.Item label="默认 MiMo 音色" className="mb-4">
                                 <Select value={config.mimoTtsVoice} options={[...mimoTtsVoiceOptions]} onChange={(value) => updateConfig("mimoTtsVoice", value)} />
                             </Form.Item>
-                        ) : isMimoVoiceDesignModel(audioModel) ? (
+                        ) : isMimoVoiceDesignModel(modelNameForConfig(audioConfig, audioModel)) ? (
                             <Form.Item label="默认音色描述" className="mb-4">
                                 <Input value={config.mimoVoiceDesignPrompt} placeholder="例如：年轻女性，声音清亮自然，有亲和力。" onChange={(event) => updateConfig("mimoVoiceDesignPrompt", event.target.value)} />
                             </Form.Item>
-                        ) : isMimoTtsModel(audioModel) ? null : (
+                        ) : isMimoTtsModel(modelNameForConfig(audioConfig, audioModel)) ? null : (
                             <Form.Item label="默认音频声音" className="mb-4">
                                 {grokTts ? <GrokTtsVoiceSelect config={audioConfig} model={audioModel} value={config.grokTtsVoice} enabled={isConfigOpen} onChange={(value) => updateConfig("grokTtsVoice", value)} /> : <Select value={glmTts ? normalizeGlmTtsVoice(config.glmTtsVoice) : config.audioVoice} options={glmTts ? glmTtsVoiceOptions : audioVoiceOptions} onChange={(value) => updateConfig(glmTts ? "glmTtsVoice" : "audioVoice", value)} />}
                             </Form.Item>
@@ -278,10 +280,10 @@ export function AppConfigModal() {
                         ) : null}
                         {!geminiTts ? (
                             <Form.Item label="默认音频格式" className="mb-4">
-                                <Select value={isMimoTtsModel(audioModel) ? config.mimoTtsFormat : glmTts ? normalizeGlmTtsFormat(config.glmTtsFormat) : grokTts ? normalizeGrokTtsFormat(config.grokTtsFormat) : config.audioFormat} options={isMimoTtsModel(audioModel) ? [...mimoTtsFormatOptions] : glmTts ? glmTtsFormatOptions : grokTts ? grokTtsFormatOptions : audioFormatOptions} onChange={(value) => isMimoTtsModel(audioModel) ? updateConfig("mimoTtsFormat", value) : updateConfig(glmTts ? "glmTtsFormat" : grokTts ? "grokTtsFormat" : "audioFormat", value)} />
+                                <Select value={isMimoTtsModel(modelNameForConfig(audioConfig, audioModel)) ? config.mimoTtsFormat : glmTts ? normalizeGlmTtsFormat(config.glmTtsFormat) : grokTts ? normalizeGrokTtsFormat(config.grokTtsFormat) : config.audioFormat} options={isMimoTtsModel(modelNameForConfig(audioConfig, audioModel)) ? [...mimoTtsFormatOptions] : glmTts ? glmTtsFormatOptions : grokTts ? grokTtsFormatOptions : audioFormatOptions} onChange={(value) => isMimoTtsModel(modelNameForConfig(audioConfig, audioModel)) ? updateConfig("mimoTtsFormat", value) : updateConfig(glmTts ? "glmTtsFormat" : grokTts ? "grokTtsFormat" : "audioFormat", value)} />
                             </Form.Item>
                         ) : null}
-                        {!geminiTts && !isMimoTtsModel(audioModel) ? (
+                        {!geminiTts && !isMimoTtsModel(modelNameForConfig(audioConfig, audioModel)) ? (
                             <Form.Item label="默认音频语速" className="mb-4">
                                 <Input
                                     type="number"
@@ -358,7 +360,7 @@ export function AppConfigModal() {
                             </section>
                         </>
                     ) : null}
-                    {(!isMimoTtsModel(audioModel) || isMimoPresetTtsModel(audioModel) || isMimoVoiceCloneModel(audioModel)) && !glmTts && !grokTts ? (
+                    {(!isMimoTtsModel(modelNameForConfig(audioConfig, audioModel)) || isMimoPresetTtsModel(modelNameForConfig(audioConfig, audioModel)) || isMimoVoiceCloneModel(modelNameForConfig(audioConfig, audioModel))) && !glmTts && !grokTts ? (
                         <Form.Item label="默认音频指令" className="mb-4">
                             <Input.TextArea rows={2} value={config.audioInstructions} placeholder="例如：自然、温暖、适合旁白。" onChange={(event) => updateConfig("audioInstructions", event.target.value)} />
                         </Form.Item>

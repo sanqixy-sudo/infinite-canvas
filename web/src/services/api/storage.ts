@@ -99,9 +99,3 @@ export async function registerDirectStorageObject(
     notifyAccountWalletRefresh();
     return object;
 }
-
-export async function deleteDirectStorageObjectRecord(token: string, id: string) {
-    const result = await apiDelete<boolean>(`/api/v1/files/${encodeURIComponent(id)}/record`, token);
-    notifyAccountWalletRefresh();
-    return result;
-}

@@ -95,6 +95,7 @@ function VideoSettingsPortal({ positionStyle, panelRef, theme, config, onConfigC
     const referenceInputs = resourceOptions.flatMap<Pick<GatewayInput, "kind" | "role">>((item) => item.kind === "text" ? [] : [{ kind: item.kind, role: item.nodeId === firstFrameNodeId ? "first_frame" : item.nodeId === lastFrameNodeId ? "last_frame" : `reference_${item.kind}` }]);
     const matchingSpecs = gateway ? gatewayVariants(gateway, gatewayParameters(config), gatewayReferenceMode(referenceInputs)) : [];
     const gatewayCaps = matchingSpecs.length === 1 ? matchingSpecs[0].capabilities : gateway?.capabilities;
+    const legacyReferences = Boolean(gatewayCaps && ((firstFrameNodeId && !gatewayCaps.firstFrame) || (lastFrameNodeId && !gatewayCaps.lastFrame) || metadata?.klingImageNodeIds?.length || metadata?.klingMultiPrompt?.some((item) => item.textNodeId) || metadata?.klingElementList?.some((item) => item.nodeIds?.length) || config.videoMultiShot === "true" || config.videoMultiPrompt.some((item) => item.prompt.trim()) || config.videoElementList.some((item) => item.references.length)));
     const frameReferencesEnabled = gatewayCaps ? gatewayCaps.firstFrame || gatewayCaps.lastFrame : !isKlingV3 && supportsVideoFrameReferences(model, channelProtocolForConfig({ ...config, model }));
     const optionIds = useMemo(() => new Set(frameOptions.map((item) => item.nodeId)), [frameOptions]);
     const firstFrameValue = firstFrameNodeId && optionIds.has(firstFrameNodeId) ? firstFrameNodeId : "";
@@ -105,6 +106,11 @@ function VideoSettingsPortal({ positionStyle, panelRef, theme, config, onConfigC
             <ConfigProvider theme={{ token: { controlHeight: 30, fontSize: 12 } }}>
             <div className="space-y-3">
                 <div className="text-sm font-semibold">视频设置</div>
+                {!visualOnly && legacyReferences && onMetadataChange ? <div className="space-y-2 rounded-lg border p-2.5 text-xs leading-5" style={{ borderColor: theme.node.stroke, background: theme.node.fill }}>
+                    <div className="font-medium">请先解除旧的视频配置</div>
+                    <p style={{ color: theme.node.muted }}>清除首尾帧角色、元素分类和多镜头设置，保留画布素材与连线。继承的全局元素本次不再使用，全局预设保留；需要的素材请重新连线或引用。</p>
+                    <Button size="small" onClick={() => onMetadataChange({ firstFrameNodeId: undefined, lastFrameNodeId: undefined, klingImageNodeIds: [], klingMultiPrompt: [], klingElementList: [], multiShot: "false" })}>清除本节点旧配置</Button>
+                </div> : null}
                 {!visualOnly && isKlingMotionControl ? <CharacterOrientationSetting value={config.videoCharacterOrientation} theme={theme} onChange={(value) => onConfigChange("videoCharacterOrientation", value)} /> : null}
                 {!visualOnly && isKlingV3 ? <KlingV3AdvancedSettings config={config} metadata={metadata} resourceOptions={resourceOptions} theme={theme} isKIEKlingV3={isKIEKlingV3} kieKlingOmni={kieKlingOmni} onConfigChange={onConfigChange} onMetadataChange={onMetadataChange} /> : null}
                 {!visualOnly && frameReferencesEnabled ? (

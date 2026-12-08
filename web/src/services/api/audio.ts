@@ -1,3 +1,4 @@
+import { assertModelSelection, modelNameForConfig, withModelRequestConfig } from "@/lib/model-access";
 import axios from "axios";
 import { requireCloudModelAccess } from "./cloud-model-access";
 import { assertStorageSession } from "@/services/automatic-media-save";
@@ -95,6 +96,8 @@ export function fetchGrokTtsVoices(config: AiConfig, model: string) {
 }
 
 export async function requestAudioGeneration(config: AiConfig, prompt: string, referenceAudio?: ReferenceAudio, signal?: AbortSignal): Promise<Blob> {
+    config = withModelRequestConfig(config);
+    assertModelSelection(config);
     const token = requireCloudModelAccess(config);
     const model = (config.model || config.audioModel).trim();
 	const translation = await findParameterTranslation({...config,model});
@@ -110,7 +113,7 @@ export async function requestAudioGeneration(config: AiConfig, prompt: string, r
     assertAudioConfig(config, model);
 
     try {
-        if (isGeminiTtsModel(model) && isGeminiConfig(config, model)) {
+        if (isGeminiTtsModel(modelNameForConfig(config, model)) && isGeminiConfig(config, model)) {
             if (referenceAudio) throw new Error("Gemini TTS 不支持参考音频");
             const nativeBody = buildGeminiTtsRequest(config, prompt);
             const body = usesAccountProxy(config) ? { model, ...nativeBody } : nativeBody;
@@ -124,7 +127,7 @@ export async function requestAudioGeneration(config: AiConfig, prompt: string, r
             assertStorageSession(token);
             return decodeGeminiAudio(response.data);
         }
-        if (isMimoTtsModel(model) && !usesAccountProxy(config)) {
+        if (isMimoTtsModel(modelNameForConfig(config, model)) && !usesAccountProxy(config)) {
             const format = normalizeMimoTtsFormat(config.mimoTtsFormat);
             const body = await buildMiMoNativeRequest(config, model, prompt, referenceAudio);
             const response = await axios.post<MiMoAudioResponse>(aiApiUrl(config, "/chat/completions"), body, { headers: aiHeaders(config), signal });
@@ -150,6 +153,8 @@ export async function storeGeneratedAudio(blob: Blob, format = "mp3"): Promise<U
 }
 
 export async function createCanvasAudioTask(config: AiConfig, prompt: string, options: CanvasAudioTaskOptions = {}, referenceAudio?: ReferenceAudio): Promise<CanvasAudioTask> {
+    config = withModelRequestConfig(config);
+    assertModelSelection(config);
     const token = requireCloudModelAccess(config);
     const model = (config.model || config.audioModel).trim();
 	const translation = await findParameterTranslation({...config,model});
@@ -161,7 +166,7 @@ export async function createCanvasAudioTask(config: AiConfig, prompt: string, op
         const result = await (await import("./direct-ai")).requestDirectAudioURL({ ...config, model }, "autodl", body, options.signal);
         return syncGeneratedAudio({ id: options.clientTaskId || result.id, status: "completed", progress: 100, url: result.url, audio_url: result.url, mimeType: "audio/wav" }, result.id);
     }
-    if (!usesAccountProxy(config) || isGeminiTtsModel(model) && isGeminiConfig(config, model) && !options.forceServerTask) {
+    if (!usesAccountProxy(config) || isGeminiTtsModel(modelNameForConfig(config, model)) && isGeminiConfig(config, model) && !options.forceServerTask) {
         const blob = await requestAudioGeneration(config, prompt, referenceAudio, options.signal);
         assertStorageSession(token);
         options.signal?.throwIfAborted();
@@ -212,16 +217,16 @@ export async function createCanvasAudioTask(config: AiConfig, prompt: string, op
 
 async function audioTranslationInput(config: AiConfig, model: string, prompt: string, referenceAudio?: ReferenceAudio): Promise<TranslationInput> {
     const voice =
-        isGeminiTtsModel(model) && isGeminiConfig(config, model)
+        isGeminiTtsModel(modelNameForConfig(config, model)) && isGeminiConfig(config, model)
             ? config.geminiTtsVoice
-            : isGlmTtsModel(model)
+            : isGlmTtsModel(modelNameForConfig(config, model))
               ? config.glmTtsVoice
-              : isMimoTtsModel(model)
+              : isMimoTtsModel(modelNameForConfig(config, model))
                 ? config.mimoTtsVoice
                 : isGrok2APITtsConfig(config, model)
                   ? config.grokTtsVoice
                   : config.audioVoice;
-    const speed = isGlmTtsModel(model) ? config.glmTtsSpeed : isGrok2APITtsConfig(config, model) ? config.grokTtsSpeed : config.audioSpeed;
+    const speed = isGlmTtsModel(modelNameForConfig(config, model)) ? config.glmTtsSpeed : isGrok2APITtsConfig(config, model) ? config.grokTtsSpeed : config.audioSpeed;
     return {
         kind: "audio",
         variables: {
@@ -264,11 +269,11 @@ async function buildAudioSpeechRequest(config: AiConfig, model: string, prompt: 
         const { autoDLReferenceURL } = await import("./direct-ai");
         return { model, input: prompt, reference_audio: await autoDLReferenceURL(referenceAudio) };
     }
-    if (isGeminiTtsModel(model) && isGeminiConfig(config, model)) {
+    if (isGeminiTtsModel(modelNameForConfig(config, model)) && isGeminiConfig(config, model)) {
         if (referenceAudio) throw new Error("Gemini TTS 不支持参考音频");
         return { model, ...buildGeminiTtsRequest(config, prompt) };
     }
-    if (isGlmTtsModel(model)) {
+    if (isGlmTtsModel(modelNameForConfig(config, model))) {
         if (prompt.length > 1024) throw new Error("GLM-TTS 文本不能超过 1024 个字符");
         return {
             model,
@@ -278,15 +283,15 @@ async function buildAudioSpeechRequest(config: AiConfig, model: string, prompt: 
             speed: Number(normalizeGlmTtsSpeed(config.glmTtsSpeed)),
         };
     }
-    if (isMimoTtsModel(model)) {
+    if (isMimoTtsModel(modelNameForConfig(config, model))) {
         const instructions = config.audioInstructions.trim();
         return {
             model,
             input: prompt,
-            ...(isMimoPresetTtsModel(model) ? { voice: normalizeMimoTtsVoice(config.mimoTtsVoice) } : {}),
-            ...(isMimoVoiceDesignModel(model) ? { mimo_voice_design_prompt: config.mimoVoiceDesignPrompt.trim() } : {}),
-            ...(isMimoVoiceCloneModel(model) ? { mimo_voice_clone_audio: await referenceAudioDataUrl(referenceAudio) } : {}),
-            ...((isMimoPresetTtsModel(model) || isMimoVoiceCloneModel(model)) && instructions ? { instructions } : {}),
+            ...(isMimoPresetTtsModel(modelNameForConfig(config, model)) ? { voice: normalizeMimoTtsVoice(config.mimoTtsVoice) } : {}),
+            ...(isMimoVoiceDesignModel(modelNameForConfig(config, model)) ? { mimo_voice_design_prompt: config.mimoVoiceDesignPrompt.trim() } : {}),
+            ...(isMimoVoiceCloneModel(modelNameForConfig(config, model)) ? { mimo_voice_clone_audio: await referenceAudioDataUrl(referenceAudio) } : {}),
+            ...((isMimoPresetTtsModel(modelNameForConfig(config, model)) || isMimoVoiceCloneModel(modelNameForConfig(config, model))) && instructions ? { instructions } : {}),
             response_format: normalizeMimoTtsFormat(config.mimoTtsFormat),
         };
     }
@@ -313,9 +318,9 @@ async function buildAudioSpeechRequest(config: AiConfig, model: string, prompt: 
 }
 
 function audioResponseFormat(config: AiConfig, model: string) {
-    if (isGeminiTtsModel(model) && isGeminiConfig(config, model)) return "wav";
-    if (isGlmTtsModel(model)) return normalizeGlmTtsFormat(config.glmTtsFormat);
-    if (isMimoTtsModel(model)) return normalizeMimoTtsFormat(config.mimoTtsFormat);
+    if (isGeminiTtsModel(modelNameForConfig(config, model)) && isGeminiConfig(config, model)) return "wav";
+    if (isGlmTtsModel(modelNameForConfig(config, model))) return normalizeGlmTtsFormat(config.glmTtsFormat);
+    if (isMimoTtsModel(modelNameForConfig(config, model))) return normalizeMimoTtsFormat(config.mimoTtsFormat);
     if (isGrok2APITtsConfig(config, model)) return normalizeGrokTtsFormat(config.grokTtsFormat);
     return normalizeAudioFormatValue(config.audioFormat);
 }
@@ -339,11 +344,11 @@ function decodeGeminiAudio(payload: GeminiAudioResponse) {
 async function buildMiMoNativeRequest(config: AiConfig, model: string, prompt: string, referenceAudio?: ReferenceAudio) {
     const messages: Array<{ role: "user" | "assistant"; content: string }> = [];
     const instructions = config.audioInstructions.trim();
-    if (isMimoVoiceDesignModel(model)) {
+    if (isMimoVoiceDesignModel(modelNameForConfig(config, model))) {
         const description = config.mimoVoiceDesignPrompt.trim();
         if (!description) throw new Error("请填写音色描述");
         messages.push({ role: "user", content: description });
-    } else if (instructions && (isMimoPresetTtsModel(model) || isMimoVoiceCloneModel(model))) {
+    } else if (instructions && (isMimoPresetTtsModel(modelNameForConfig(config, model)) || isMimoVoiceCloneModel(modelNameForConfig(config, model)))) {
         messages.push({ role: "user", content: instructions });
     }
     messages.push({ role: "assistant", content: prompt });
@@ -353,8 +358,8 @@ async function buildMiMoNativeRequest(config: AiConfig, model: string, prompt: s
         messages,
         audio: {
             format: normalizeMimoTtsFormat(config.mimoTtsFormat),
-            ...(isMimoPresetTtsModel(model) ? { voice: normalizeMimoTtsVoice(config.mimoTtsVoice) } : {}),
-            ...(isMimoVoiceCloneModel(model) ? { voice: await referenceAudioDataUrl(referenceAudio) } : {}),
+            ...(isMimoPresetTtsModel(modelNameForConfig(config, model)) ? { voice: normalizeMimoTtsVoice(config.mimoTtsVoice) } : {}),
+            ...(isMimoVoiceCloneModel(modelNameForConfig(config, model)) ? { voice: await referenceAudioDataUrl(referenceAudio) } : {}),
         },
     };
 }
@@ -405,7 +410,7 @@ function decodeMiMoAudio(payload: MiMoAudioResponse, format: string) {
 function assertAudioConfig(config: AiConfig, model: string) {
     if (!model) throw new Error("请先配置音频模型");
     if (config.channelMode !== "local") return;
-    if (!isMimoTtsModel(model) && !isGeminiConfig(config, model) && !isAutoDLConfig(config, model)) {
+    if (!isMimoTtsModel(modelNameForConfig(config, model)) && !isGeminiConfig(config, model) && !isAutoDLConfig(config, model)) {
         if (!config.baseUrl.trim()) throw new Error("请先配置 Base URL");
         if (!config.apiKey.trim()) throw new Error("请先配置 API Key");
         return;

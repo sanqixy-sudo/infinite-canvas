@@ -1,5 +1,6 @@
 export const modelChannelProtocols = [
     { value: "openai", label: "OpenAI", baseUrl: "https://api.openai.com" },
+    { value: "new-api", label: "New API", baseUrl: "" },
     { value: "gemini", label: "Gemini", baseUrl: "https://generativelanguage.googleapis.com" },
     { value: "grok2api", label: "Grok2API", baseUrl: "" },
     { value: "minimax", label: "MiniMax & METASO", baseUrl: "https://metaso.cn/api/minimax", apiKeyUrl: "https://metaso.cn/minimax-h3/?s=tt" },

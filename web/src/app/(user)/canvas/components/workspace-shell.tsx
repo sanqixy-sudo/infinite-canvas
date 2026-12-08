@@ -17,7 +17,7 @@ import { useUserStore } from "@/stores/use-user-store";
 const navigation = [
     { label: "创作空间", links: [
         { href: "/workspace", label: "工作台", icon: House },
-        { href: "/production", label: "短剧制作", icon: Clapperboard },
+        { href: "/production", label: "故事创作", icon: Clapperboard },
         { href: "/canvas", label: "我的项目", icon: FolderOpen },
         { href: "/tasks", label: "任务中心", icon: ListChecks },
         { href: "/deliveries", label: "我的成片", icon: Film },
@@ -40,7 +40,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     const [walletOpen, setWalletOpen] = useState(false);
     const productionPage = /^\/canvas\/project\/[^/]+\/production$/.test(pathname);
     const active = (href: string) => pathname === href || (href === "/production" && productionPage) || (href === "/canvas" ? pathname.startsWith("/canvas/project/") && !productionPage : pathname.startsWith(`${href}/`));
-    const pageTitle = /^\/canvas\/project\/[^/]+\/production$/.test(pathname) ? "短剧制作" : navigation.flatMap((group) => group.links).find((link) => active(link.href))?.label || (pathname.startsWith("/account/storage") ? "存储设置" : pathname.startsWith("/account/recharge") ? "我的钱包" : pathname === "/account" ? "个人中心" : pathname === "/models" ? "模型与价格" : ({ "/image": "图片创作", "/video": "视频创作", "/music": "声音创作", "/workflows": "创作工作流" } as Record<string, string>)[pathname] || "小盟视频工作台");
+    const pageTitle = /^\/canvas\/project\/[^/]+\/production$/.test(pathname) ? "故事创作" : navigation.flatMap((group) => group.links).find((link) => active(link.href))?.label || (pathname.startsWith("/account/storage") ? "存储设置" : pathname.startsWith("/account/recharge") ? "我的钱包" : pathname === "/account" ? "个人中心" : pathname === "/models" ? "模型与价格" : ({ "/image": "图片创作", "/video": "视频创作", "/music": "声音创作", "/workflows": "创作工作流" } as Record<string, string>)[pathname] || "小盟视频工作台");
     const menu = <>
         <Link href="/workspace" onClick={() => setMenuOpen(false)} className="flex h-[88px] shrink-0 items-center gap-3.5 px-6">
             <span className="flex size-10 items-center justify-center rounded-[13px] bg-primary text-primary-foreground"><BrandMark className="size-7" /></span>
@@ -65,6 +65,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                     <div className="mt-4 grid grid-cols-2 gap-2"><Link href="/account/recharge?kind=credits" onClick={() => setMenuOpen(false)} className="flex min-h-9 items-center justify-center rounded-lg bg-primary px-2 text-[11px] font-medium text-primary-foreground transition hover:bg-primary/90">算力充值</Link><Link href="/account/recharge?kind=storage" onClick={() => setMenuOpen(false)} className="flex min-h-9 items-center justify-center rounded-lg border border-border px-2 text-[11px] transition hover:bg-muted">空间扩容</Link></div>
                 </> : null : <><p className="mt-2 text-[11px] leading-5 text-muted-foreground">项目与素材保存在当前浏览器。登录后使用平台模型与账号空间。</p><Link href="/login" onClick={() => setMenuOpen(false)} className="mt-3 flex min-h-9 items-center justify-center rounded-lg bg-primary text-xs font-medium text-primary-foreground transition hover:bg-primary/90">登录开通</Link></>}
             </section>
+            <Link href="/legal/third-party" className="block px-3 pt-2 text-[11px] text-muted-foreground hover:underline">第三方许可与署名</Link>
         </div>
     </>;
 

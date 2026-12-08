@@ -369,19 +369,11 @@ func MeasureAdminStorageProvider(index int) (StorageCapacityResult, error) {
 		return StorageCapacityResult{}, err
 	}
 	checkedAt := now()
-	limit := storage.CapacityLimitBytes
-	if limit <= 0 {
-		limit = defaultStorageCapacityLimitBytes
-	}
-	provider.CapacityBytes = bytes
-	provider.CapacityCheckedAt = checkedAt
-	provider.CapacityExceeded = bytes >= limit
-	if provider.CapacityExceeded {
-		provider.Enabled = false
-	}
-	storage.Providers[index] = provider
-	settings.Private.Storage = storage
-	if _, err := repository.SaveSettings(settings, now()); err != nil {
+	storageProviderLocationsMu.Lock()
+	provider,limit,err := repository.SaveStorageProviderCapacity(provider,bytes,checkedAt,defaultStorageCapacityLimitBytes)
+	storageProviderLocationsMu.Unlock()
+	if errors.Is(err,repository.ErrStorageProviderChanged) { return StorageCapacityResult{},safeMessageError{message:err.Error()} }
+	if err != nil {
 		return StorageCapacityResult{}, err
 	}
 	return StorageCapacityResult{Bytes: bytes, LimitBytes: limit, OverLimit: provider.CapacityExceeded, CheckedAt: checkedAt, ProviderName: provider.Name}, nil
@@ -396,8 +388,7 @@ func MeasureAllEnabledStorageProviders() {
 	}
 	settings = normalizeSettings(settings)
 	storage := settings.Private.Storage
-	changed := false
-	for i, provider := range storage.Providers {
+	for _, provider := range storage.Providers {
 		if !provider.Enabled {
 			continue
 		}
@@ -406,18 +397,10 @@ func MeasureAllEnabledStorageProviders() {
 			log.Printf("storage capacity measure failed provider=%s err=%v", provider.Name, err)
 			continue
 		}
-		provider.CapacityBytes = bytes
-		provider.CapacityCheckedAt = now()
-		provider.CapacityExceeded = bytes >= storage.CapacityLimitBytes
-		if provider.CapacityExceeded {
-			provider.Enabled = false
-		}
-		storage.Providers[i] = provider
-		changed = true
-	}
-	if changed {
-		settings.Private.Storage = storage
-		if _, err := repository.SaveSettings(settings, now()); err != nil {
+		storageProviderLocationsMu.Lock()
+		_,_,err = repository.SaveStorageProviderCapacity(provider,bytes,now(),defaultStorageCapacityLimitBytes)
+		storageProviderLocationsMu.Unlock()
+		if err != nil && !errors.Is(err,repository.ErrStorageProviderChanged) {
 			log.Printf("storage capacity settings save failed err=%v", err)
 		}
 	}
@@ -695,11 +678,15 @@ func getS3ObjectStream(provider model.StorageProvider, objectKey string, rangeHe
 
 // deleteS3Object 从 S3 兼容存储删除对象。
 func deleteS3Object(provider model.StorageProvider, objectKey string) error {
+	return deleteS3ObjectWithContext(context.Background(), provider, objectKey)
+}
+
+func deleteS3ObjectWithContext(ctx context.Context, provider model.StorageProvider, objectKey string) error {
 	request, err := newS3Request(http.MethodDelete, provider, objectKey, nil, 0)
 	if err != nil {
 		return err
 	}
-	response, err := SafeProxyHTTPClient().Do(request)
+	response, err := SafeProxyHTTPClient().Do(request.WithContext(ctx))
 	if err != nil {
 		return err
 	}

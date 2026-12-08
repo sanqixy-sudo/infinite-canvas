@@ -12,6 +12,7 @@ func validateProductionDelivery(doc model.ProductionDocument) error {
 		edit := episode.Delivery
 		if edit == nil { continue }
 		if math.IsNaN(edit.OriginalGain)||math.IsInf(edit.OriginalGain,0)||edit.OriginalGain<0||edit.OriginalGain>1||len(edit.AudioTracks)>64||len(edit.Subtitles)>500 { return productionError("分集交付最多 64 段音轨、500 条字幕，原声音量须为 0～1") }
+		locks:=map[string]bool{}; for _,role:=range edit.LockedTracks { if locks[role] || (role!="main"&&role!="dialogue"&&role!="sfx"&&role!="music"&&role!="subtitle") { return productionError("轨道锁定设置无效") }; locks[role]=true }
 		seen:=map[string]bool{}
 		check:=func(id,shotID string)error{
 			if err:=productionID(&id,"交付片段",true);err!=nil{return err};if seen[id]{return productionError("音轨或字幕标识重复")};seen[id]=true
@@ -20,6 +21,7 @@ func validateProductionDelivery(doc model.ProductionDocument) error {
 		}
 		for index:=range edit.AudioTracks {
 			track:=&edit.AudioTracks[index]
+			if track.Role!=""&&track.Role!="dialogue"&&track.Role!="sfx"&&track.Role!="music" { return productionError("音轨类型无效") }
 			if err:=check(track.ID,track.ShotID);err!=nil{return err};if err:=productionText(&track.Label,"音轨名称",180,true);err!=nil{return err}
 			if _,err:=productionRenderFileID(track.StorageKey);err!=nil{return err}
 			for _,value:=range []float64{track.StartSeconds,track.TrimStartSeconds,track.DurationSeconds,track.Gain}{if math.IsNaN(value)||math.IsInf(value,0)||value<0{return productionError("音轨时间或音量无效")}}

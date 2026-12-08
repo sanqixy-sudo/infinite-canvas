@@ -28,7 +28,7 @@ export function importProductionScript(doc: ProductionDocument, sections: Script
         if (episode.script !== previousScript) throw new Error("目标剧本在预览期间已有修改，请重新打开导入，避免覆盖新内容。");
         const script = mode === "append" ? [episode.script, sections[0].script].filter(Boolean).join("\n\n") : sections[0].script;
         if (script.length > 100000) throw new Error("导入后本集剧本超过 100000 字，请拆为多个分集。");
-        return { document: { ...doc, episodes: doc.episodes.map((item) => item.id === episodeId ? { ...item, script } : item) }, episodeId };
+        return { document: { ...doc, episodes: doc.episodes.map((item) => item.id === episodeId ? { ...item, script, elements: undefined } : item) }, episodeId };
     }
     if (doc.episodes.length + sections.length > 100) throw new Error("每份制作计划最多 100 集，无法加入这份文件。");
     const order = Math.max(-1, ...doc.episodes.map((item) => item.order)) + 1;
@@ -47,7 +47,7 @@ export function duplicateProductionEpisode(doc: ProductionDocument, episodeId: s
     if (doc.episodes.length >= 100 || doc.scenes.length + scenes.length > 500 || doc.shots.length + shots.length > 500) throw new Error("复制后超过制作计划上限：100 集、500 场次、500 镜头。");
     const id = nanoid(), sceneIds = new Map(scenes.map((scene) => [scene.id, nanoid()]));
     const episodes = [...doc.episodes].sort((a, b) => a.order - b.order);
-    episodes.splice(episodes.findIndex((item) => item.id === episodeId) + 1, 0, { id, title: `${episode.title.slice(0, 94)} · 副本`, script: episode.script, order: 0 });
+    episodes.splice(episodes.findIndex((item) => item.id === episodeId) + 1, 0, { id, title: `${episode.title.slice(0, 94)} · 副本`, script: episode.script, elements: episode.elements?.map((element) => ({ ...element, id: nanoid(), ...(element.sceneId ? { sceneId: sceneIds.get(element.sceneId)! } : {}) })), sourceChapterIds: episode.sourceChapterIds && [...episode.sourceChapterIds], order: 0 });
     return { document: { ...doc, episodes: episodes.map((item, order) => ({ ...item, order })), scenes: [...doc.scenes, ...scenes.map((scene) => ({ ...scene, id: sceneIds.get(scene.id)!, episodeId: id }))], shots: [...doc.shots, ...shots.map((shot) => ({ ...clonedShot(shot, id, shot.order, keepAssets), sceneId: sceneIds.get(shot.sceneId) || "" }))] }, episodeId: id };
 }
 

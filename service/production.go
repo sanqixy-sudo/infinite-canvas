@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/url"
 	"sort"
 	"strings"
@@ -145,7 +146,7 @@ func normalizeProduction(doc *model.ProductionDocument) error {
 		episode.ProjectID = doc.ID
 		if err := checkID(&episode.ID, "分集"); err != nil { return err }
 		if err := productionText(&episode.Title, "分集名称", 180, true); err != nil { return err }
-		if err := productionText(&episode.Script, "单集剧本", 100000, false); err != nil { return err }
+		if err := productionBodyText(episode.Script, "单集剧本", 100000); err != nil { return err }
 		if err := checkOrder(episode.Order); err != nil { return err }
 		episodes[episode.ID] = true
 	}
@@ -210,6 +211,7 @@ func normalizeProduction(doc *model.ProductionDocument) error {
 		if err := productionText(&shot.Dialogue, "镜头对白", 10000, false); err != nil { return err }
 		if err := productionText(&shot.Camera, "景别与运镜", 2000, false); err != nil { return err }
 		if err := checkOrder(shot.Order); err != nil { return err }
+		if math.IsNaN(shot.SourceStartSeconds)||math.IsInf(shot.SourceStartSeconds,0)||shot.SourceStartSeconds<0||shot.SourceStartSeconds>3600 { return productionError("源视频起点须在 0～3600 秒内") }
 		if shot.Seconds < 1 || shot.Seconds > 86400 { return productionError("镜头时长必须是 1 至 86400 秒之间的整数") }
 		if shot.Status != "draft" && shot.Status != "ready" { return productionError("镜头状态无效") }
 		if len(shot.AssetIDs) > len(assets) { return productionError("镜头引用的资产数量无效") }
@@ -260,6 +262,8 @@ func normalizeProduction(doc *model.ProductionDocument) error {
 	if doc.Scenes == nil { doc.Scenes = []model.ProductionScene{} }
 	if doc.Assets == nil { doc.Assets = []model.ProductionAsset{} }
 	if doc.Shots == nil { doc.Shots = []model.ProductionShot{} }
+	if err := normalizeProductionStory(doc, checkID); err != nil { return err }
+	if err := normalizeProductionScreenplay(doc, checkID); err != nil { return err }
 	encoded, err := json.Marshal(doc)
 	if err != nil || len(encoded) > ProductionMaxBodyBytes { return productionError("制作计划内容超过 4 MiB，请精简剧本或拆分项目") }
 	sortProduction(doc)

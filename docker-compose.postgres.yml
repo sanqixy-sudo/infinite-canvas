@@ -1,0 +1,36 @@
+# 正式部署叠加：docker compose -f docker-compose.local.yml -f docker-compose.postgres.yml up -d --build
+# 已有 SQLite 数据需先按 docs/backend/postgresql.md 停写、迁移并核对，不能直接当空库切换。
+services:
+  app:
+    environment:
+      STORAGE_DRIVER: postgres
+      DATABASE_DSN: "host=postgres port=5432 user=canvas_app dbname=infinite_canvas sslmode=disable connect_timeout=10"
+      PGPASSWORD: ${POSTGRES_APP_PASSWORD:?请在 .env 设置 POSTGRES_APP_PASSWORD}
+      # 基础 Compose 的 env_file 会读 .env，不把数据库管理密码留在应用容器。
+      POSTGRES_ADMIN_PASSWORD: ""
+      POSTGRES_APP_PASSWORD: ""
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: infinite_canvas
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?请在 .env 设置 POSTGRES_ADMIN_PASSWORD}
+      APP_DB_PASSWORD: ${POSTGRES_APP_PASSWORD:?请在 .env 设置 POSTGRES_APP_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init-app.sh:/docker-entrypoint-initdb.d/10-app.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d infinite_canvas"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    stop_grace_period: 1m
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

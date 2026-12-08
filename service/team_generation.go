@@ -37,12 +37,12 @@ func CreateCurrentTeamGeneration(ctx context.Context,projectID string,input Team
     var shot *model.ProductionShot;for i:=range plan.Shots{if plan.Shots[i].ID==input.ShotID{shot=&plan.Shots[i];break}};if shot==nil||shot.CanvasID==""||shot.VideoNodeID==""{return nil,productionError("请先由项目拥有者在制作计划中为镜头建立并保存画布节点")}
     params,_:=json.Marshal(input.Parameters);row:=model.TeamGenerationApproval{ID:"approval_"+gatewayHash([]string{user.ID,projectID,input.RequestID}),ProjectID:projectID,TeamID:access.Project.TeamID,RequesterID:user.ID,PayerID:access.Project.OwnerUserID,ShotID:shot.ID,ShotTitle:shot.Title,CanvasID:shot.CanvasID,NodeID:shot.VideoNodeID,Model:input.Model,Prompt:input.Prompt,Parameters:string(params),AssetIDs:input.AssetIDs,RequestHash:gatewayHash(input),State:"pending",CreatedAt:now(),UpdatedAt:now()}
     // Validate capability counts without downloading media or spending credits.
-    req,err:=teamGenerationRequest(ctx,row,false);if err!=nil{return nil,err};row.Revision=req.Revision;settings,err:=repository.GetSettings();if err!=nil{return nil,err};if _,_,err=gatewayDefinition(settings.Private.Gateway,req);err!=nil{return nil,err}
+    req,err:=teamGenerationRequest(ctx,row,false);if err!=nil{return nil,err};row.Revision=req.Revision;settings,err:=repository.GetSettings();if err!=nil{return nil,err};cfg,_,_,err:=modelAccessVideoConfig(settings,req.Model);if err!=nil{return nil,err};if _,_,err=gatewayDefinition(cfg,req);err!=nil{return nil,err}
     err=repository.CreateTeamGenerationApproval(&row,plan.Revision,teamProjectValidator(user.ID,false,false),newTeamAudit(row.TeamID,user.ID,"generation.request",row.ID,"申请镜头生成："+row.ShotTitle));if err!=nil{return nil,teamLookupError(err)};return teamGenerationDTO(row,access.CanViewCosts),nil
 }
 
 func teamGenerationRequest(ctx context.Context,row model.TeamGenerationApproval,prepare bool)(gm.Request,error){
-    user,_:=UserFromContext(ctx);req:=gm.Request{RequestID:row.ID,Model:row.Model,Prompt:row.Prompt,Inputs:[]gm.Input{}};if json.Unmarshal([]byte(row.Parameters),&req.Parameters)!=nil{return req,productionError("请求参数无效")};settings,err:=repository.GetSettings();if err!=nil{return req,err};for _,def:=range settings.Private.Gateway.Catalog{if def.ID==row.Model{req.Revision=def.Revision}}
+    user,_:=UserFromContext(ctx);req:=gm.Request{RequestID:row.ID,Model:row.Model,Prompt:row.Prompt,Inputs:[]gm.Input{}};if json.Unmarshal([]byte(row.Parameters),&req.Parameters)!=nil{return req,productionError("请求参数无效")};settings,err:=repository.GetSettings();if err!=nil{return req,err};cfg,_,_,err:=modelAccessVideoConfig(settings,row.Model);if err!=nil{return req,err};req.Revision=cfg.Catalog[0].Revision
     if row.Revision!="" && row.Revision!=req.Revision{return req,productionError("模型能力版本已变化，请撤回申请并按最新规格重新申请")}
     seen:=map[string]bool{};for _,id:=range row.AssetIDs{
         if seen[id]{return req,productionError("同一个参考素材不能重复添加")};seen[id]=true
@@ -51,7 +51,7 @@ func teamGenerationRequest(ctx context.Context,row model.TeamGenerationApproval,
             media,err:=CurrentTeamAssetMedia(ctx,id,"");if err!=nil{return req,err}
             if media.Object.Bytes<=0||media.Object.Bytes>GatewayMediaLimit{media.Stream.Close();return req,productionError("参考素材大小超出模型临时上传限制")}
             file,err:=os.CreateTemp("","team-generation-*");if err!=nil{media.Stream.Close();return req,err}
-            result,copyErr:=func()(map[string]any,error){defer os.Remove(file.Name());defer file.Close();defer media.Stream.Close();size,err:=io.Copy(file,io.LimitReader(media.Stream,GatewayMediaLimit+1));if err!=nil{return nil,err};if size!=media.Object.Bytes{return nil,productionError("素材下载不完整")};if _,err:=file.Seek(0,io.SeekStart);err!=nil{return nil,err};return UploadGatewayMedia(ctx,file,&multipart.FileHeader{Filename:asset.Title,Size:size})}();if copyErr!=nil{return req,copyErr};url,_=result["url"].(string)
+            result,copyErr:=func()(map[string]any,error){defer os.Remove(file.Name());defer file.Close();defer media.Stream.Close();size,err:=io.Copy(file,io.LimitReader(media.Stream,GatewayMediaLimit+1));if err!=nil{return nil,err};if size!=media.Object.Bytes{return nil,productionError("素材下载不完整")};if _,err:=file.Seek(0,io.SeekStart);err!=nil{return nil,err};return UploadGatewayMedia(ctx,file,&multipart.FileHeader{Filename:asset.Title,Size:size},row.Model)}();if copyErr!=nil{return req,copyErr};url,_=result["url"].(string)
         };req.Inputs=append(req.Inputs,gm.Input{Kind:asset.Kind,Role:"reference_"+asset.Kind,URL:url})
     };return req,nil
 }

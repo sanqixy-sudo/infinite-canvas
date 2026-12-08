@@ -1,5 +1,7 @@
 "use client";
 
+import { modelNameForConfig } from "@/lib/model-access";
+
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Settings2 } from "lucide-react";
@@ -35,7 +37,7 @@ export function CanvasImageSettingsPopover({ config, onConfigChange, onOpenChang
     const quality = config.quality || "auto";
     const count = Math.max(1, Math.min(15, Math.floor(Math.abs(Number(config.count)) || 1)));
     const activeSize = config.size || "auto";
-    const layerDecomposition = isKIESeedreamLayerDecompositionModel(config.model);
+    const layerDecomposition = isKIESeedreamLayerDecompositionModel(modelNameForConfig(config));
     const effectiveShowSize = showSize && !layerDecomposition;
     const effectiveShowCount = showCount && !layerDecomposition;
 

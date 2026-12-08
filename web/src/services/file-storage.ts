@@ -7,9 +7,9 @@ import { nanoid } from "nanoid";
 import { deleteAnonymousStorageFile, uploadAnonymousStorageFile } from "@/services/anonymous-storage";
 import { apiGet } from "@/services/api/request";
 import { getStorageContentUrl, isStorageContentUrl } from "@/services/api/storage";
-import { canUseGlobalStorage, clearAutoSyncCache, getProxyUrl, loadUserStorageProvider, toProviderPayload, type StorageConfig, type UserWebDAVStorageProvider } from "@/services/image-storage";
+import { canUseGlobalStorage, getProxyUrl, loadUserStorageProvider, toProviderPayload, type StorageConfig, type UserWebDAVStorageProvider } from "@/services/image-storage";
 import { useUserStore } from "@/stores/use-user-store";
-import { assertStorageSession, saveAutomaticMedia } from "@/services/automatic-media-save";
+import { assertStorageSession, clearAutomaticMediaCache, saveAutomaticMedia } from "@/services/automatic-media-save";
 
 export type UploadedFile = { url: string; storageKey: string; bytes: number; mimeType: string; width?: number; height?: number; durationMs?: number; accountSaveError?: string };
 
@@ -67,10 +67,6 @@ export async function uploadMediaFile(input: string | Blob, prefix = "file", syn
             }
         },
     });
-}
-
-export async function uploadAssetMediaFile(file: File, prefix = "asset-media"): Promise<UploadedFile> {
-    return uploadMediaFile(file, prefix);
 }
 
 export async function downloadRemoteMedia(url: string) {
@@ -219,7 +215,7 @@ async function deleteServerMedia(storageKey: string) {
     if (provider?.type === "webdav") {
         const direct = await import("@/services/webdav-direct-storage");
         if (await direct.deletePersistedDirectWebDAV(provider, storageKey)) {
-            clearAutoSyncCache(storageKey);
+            clearAutomaticMediaCache(storageKey);
             const url = objectUrls.get(storageKey);
             if (url) URL.revokeObjectURL(url);
             objectUrls.delete(storageKey);
@@ -230,7 +226,7 @@ async function deleteServerMedia(storageKey: string) {
     if (!token) {
         if (!provider) return;
         await deleteAnonymousStorageFile(id, toProviderPayload(provider));
-        clearAutoSyncCache(storageKey);
+        clearAutomaticMediaCache(storageKey);
         const url = objectUrls.get(storageKey);
         if (url) URL.revokeObjectURL(url);
         objectUrls.delete(storageKey);
@@ -267,7 +263,7 @@ export async function deleteStoredMedia(keys: Iterable<string>) {
             if (url) URL.revokeObjectURL(url);
             objectUrls.delete(key);
             await store.removeItem(key);
-            clearAutoSyncCache(key);
+            clearAutomaticMediaCache(key);
         }),
     );
 }

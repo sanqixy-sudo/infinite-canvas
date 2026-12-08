@@ -75,46 +75,10 @@ export const USER_STORAGE_PROVIDER_KEY = "infinite-canvas:user_storage_provider"
 export const USER_WEBDAV_STORAGE_PROVIDER_KEY = "infinite-canvas:user_webdav_storage_provider";
 let storageConfigPromise: Promise<StorageConfig> | null = null;
 export const STORAGE_SYNC_FAILED_EVENT = "infinite-canvas:storage-sync-failed";
-const autoSyncRequests = new Map<string | Blob, Promise<{ storageKey: string } | null>>();
-let autoSyncOwner = "";
-
-export async function autoSyncToCloud<T extends { storageKey: string }>(source: string | Blob, upload: () => Promise<T | null>): Promise<T | null> {
-    const owner = useUserStore.getState().token;
-    const { useStoragePreferencesStore } = await import("@/stores/use-storage-preferences-store");
-    const preferences = useStoragePreferencesStore.getState();
-    if (!owner || preferences.token !== owner || !preferences.ready || !preferences.autoSaveAssetsToCloud) return null;
-    if (autoSyncOwner !== owner) {
-        autoSyncRequests.clear();
-        autoSyncOwner = owner;
-    }
-    const existing = autoSyncRequests.get(source);
-    if (existing) return existing as Promise<T | null>;
-    const request = upload().catch((error) => {
-        reportStorageSyncFailure(error);
-        return null;
-    });
-    autoSyncRequests.set(source, request);
-    const result = await request;
-    if ((source instanceof Blob || !result) && autoSyncRequests.get(source) === request) autoSyncRequests.delete(source);
-    return result;
-}
-
-export function clearAutoSyncCache(storageKey: string) {
-    clearAutomaticMediaCache(storageKey);
-    for (const [source, request] of autoSyncRequests) {
-        void request.then((result) => {
-            if (result?.storageKey === storageKey && autoSyncRequests.get(source) === request) autoSyncRequests.delete(source);
-        });
-    }
-}
 
 export async function autoSyncImage(url: string, resultId: string, storageKey?: string, token?: string) {
     if (!url || storageKey) return null;
     return uploadImage(url, { syncId: `image:${resultId}`, token });
-}
-
-function reportStorageSyncFailure(error: unknown) {
-    window.dispatchEvent(new CustomEvent(STORAGE_SYNC_FAILED_EVENT, { detail: error instanceof Error ? error.message : "" }));
 }
 
 export function canUseGlobalStorage(config: StorageConfig) {
@@ -463,7 +427,7 @@ export async function deleteStoredImages(keys: Iterable<string>, ownerToken?: st
             if (url) URL.revokeObjectURL(url);
             objectUrls.delete(key);
             await store.removeItem(key);
-            clearAutoSyncCache(key);
+            clearAutomaticMediaCache(key);
         }),
     );
 }
@@ -605,7 +569,7 @@ async function deleteServerImage(storageKey: string) {
     if (provider?.type === "webdav") {
         const direct = await import("@/services/webdav-direct-storage");
         if (await direct.deletePersistedDirectWebDAV(provider, storageKey)) {
-            clearAutoSyncCache(storageKey);
+            clearAutomaticMediaCache(storageKey);
             const url = objectUrls.get(storageKey);
             if (url) URL.revokeObjectURL(url);
             objectUrls.delete(storageKey);
@@ -616,7 +580,7 @@ async function deleteServerImage(storageKey: string) {
     if (!token) {
         if (!provider) return;
         await deleteAnonymousStorageFile(id, toProviderPayload(provider));
-        clearAutoSyncCache(storageKey);
+        clearAutomaticMediaCache(storageKey);
         const url = objectUrls.get(storageKey);
         if (url) URL.revokeObjectURL(url);
         objectUrls.delete(storageKey);

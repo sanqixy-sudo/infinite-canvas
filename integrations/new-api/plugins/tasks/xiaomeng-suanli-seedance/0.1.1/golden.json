@@ -1,0 +1,160 @@
+{
+  "cases": [
+    {
+      "name": "mapped canvas protocol request",
+      "hook": "protocols",
+      "path": ["openai_video", "decodeRequest"],
+      "args": [{"model":"my-mini","upstreamModel":"特价sd2.0mini(301/4-15秒/720P)","body":{"kind":"json","value":{"model":"my-mini","prompt":"雨后街道","inputs":[],"parameters":{"resolution":"720p","ratio":"9:16","duration":5}}}}],
+      "expected": {"kind":"submit","model":"my-mini","action":"text_to_video","requestBody":{"model":"my-mini","prompt":"雨后街道","images":[],"videos":[],"audios":[],"seconds":5,"size":"720x1280"}}
+    },
+    {
+      "name": "native context has no mapped model yet",
+      "hook": "native",
+      "member": "create",
+      "args": [{"method":"POST","path":"/xiaomeng-suanli/v1/videos","params":{},"query":{},"body":{"kind":"json","value":{"model":"my-mini","prompt":"雨后街道","seconds":5,"size":"720x1280"}}}],
+      "expected": {"kind":"submit","model":"my-mini","action":"text_to_video","requestBody":{"model":"my-mini","prompt":"雨后街道","seconds":5,"size":"720x1280"}}
+    },
+    {
+      "name": "driver maps alias to vendor model",
+      "hook": "buildSubmitRequest",
+      "args": [{"model":"my-mini","upstreamModel":"特价sd2.0mini(301/4-15秒/720P)","baseUrl":"https://suanli.example.com/v1/","apiKey":"fixture-only","requestBody":{"model":"my-mini","prompt":"雨后街道","seconds":5,"size":"720x1280"}}],
+      "expected": {"url":"https://suanli.example.com/v1/videos","method":"POST","headers":{"Content-Type":"application/json","Accept":"application/json","Authorization":"Bearer fixture-only"},"body":{"model":"特价sd2.0mini(301/4-15秒/720P)","prompt":"雨后街道","seconds":5,"size":"720x1280"},"rewriteModel":"特价sd2.0mini(301/4-15秒/720P)"}
+    },
+    {
+      "name": "persist task identity and per-call state",
+      "hook": "parseSubmitResponse",
+      "args": [{},{"statusCode":200,"headers":{},"body":{"task_id":"upstream-task","status":"queued"}}],
+      "expected": {"taskId":"upstream-task","taskData":{"task_id":"upstream-task","status":"queued"},"state":{"billingUnit":"call"}}
+    },
+    {
+      "name": "missing submit identity is uncertain",
+      "hook": "parseSubmitResponse",
+      "args": [{},{"statusCode":200,"headers":{},"body":{}}],
+      "expectedError": "上游未返回有效任务 ID"
+    },
+    {
+      "name": "query uses private upstream identity",
+      "hook": "buildQueryRequest",
+      "args": [{"taskId":"upstream-task","baseUrl":"https://suanli.example.com","apiKey":"fixture-only"}],
+      "expected": {"url":"https://suanli.example.com/v1/videos/upstream-task","method":"GET","headers":{"Content-Type":"application/json","Accept":"application/json","Authorization":"Bearer fixture-only"}}
+    },
+    {
+      "name": "queued stays nonterminal",
+      "hook": "parseTaskResult",
+      "args": [{"taskId":"upstream-task","state":{"billingUnit":"call"}},{"task_id":"upstream-task","status":"queued"},{"status":200,"headers":{}}],
+      "expected": {"status":"QUEUED","progress":"10%"}
+    },
+    {
+      "name": "complete video succeeds",
+      "hook": "parseTaskResult",
+      "args": [{"taskId":"upstream-task","state":{"billingUnit":"call"}},{"task_id":"upstream-task","status":"completed","url":"https://cdn.example.com/result.mp4"},{"status":200,"headers":{}}],
+      "expected": {"status":"SUCCESS","progress":"100%","url":"https://cdn.example.com/result.mp4"}
+    },
+    {
+      "name": "unknown status is never guessed as processing",
+      "hook": "parseTaskResult",
+      "args": [{"taskId":"upstream-task","state":{"billingUnit":"call"}},{"status":"mystery"},{"status":200,"headers":{}}],
+      "expected": {"status":"UNKNOWN","reason":"未识别的上游任务状态，不推断为免费失败"}
+    },
+    {
+      "name": "reserve one call",
+      "hook": "extractUsage",
+      "args": [{"model":"my-mini","upstreamModel":"特价sd2.0mini(301/4-15秒/720P)","usagePurpose":"facts","requestBody":{"model":"my-mini","prompt":"雨后街道","seconds":5,"size":"720x1280"}}],
+      "expected": {"calls":1}
+    },
+    {
+      "name": "do not multiply legacy billing ratios",
+      "hook": "extractUsage",
+      "args": [{"model":"my-mini","upstreamModel":"特价sd2.0mini(301/4-15秒/720P)","usagePurpose":"billing_ratios","requestBody":{"model":"my-mini","prompt":"雨后街道","seconds":5,"size":"720x1280"}}],
+      "expected": null
+    },
+    {
+      "name": "completed task settles one call",
+      "hook": "extractUsageOnComplete",
+      "args": [{"taskId":"upstream-task","state":{"billingUnit":"call"}},{"status":"SUCCESS"},{"status":"completed","url":"https://cdn.example.com/result.mp4"}],
+      "expected": {"calls":1}
+    },
+    {
+      "name": "explicit failure has zero billable calls",
+      "hook": "extractUsageOnComplete",
+      "args": [{"taskId":"upstream-task","state":{"billingUnit":"call"}},{"status":"FAILURE"},{"status":"failed"}],
+      "expected": {"calls":0}
+    },
+    {
+      "name": "old producer success exposes stable video key",
+      "hook": "listArtifacts",
+      "args": [{"taskId":"new-public","status":"SUCCESS","action":"text_to_video","producerVersion":"0.1.0","data":{"task_id":"upstream-task","status":"completed","video_url":"https://cdn.example.com/result.mp4"}}],
+      "expected": [{"key":"video","type":"video"}]
+    },
+    {
+      "name": "in-progress tasks expose no downloadable artifact",
+      "hook": "listArtifacts",
+      "args": [{"taskId":"new-public","status":"IN_PROGRESS","data":{"status":"in_progress"}}],
+      "expected": []
+    },
+    {
+      "name": "completed without URL exposes no artifact",
+      "hook": "listArtifacts",
+      "args": [{"taskId":"new-public","status":"SUCCESS","data":{"status":"completed"}}],
+      "expected": []
+    },
+    {
+      "name": "GET content descriptor does not leak channel or client credentials",
+      "hook": "buildContentRequest",
+      "args": [{"artifactKey":"video","upstreamTaskId":"upstream-task","apiKey":"private-fixture-key","authHeader":"Bearer private-fixture-key","data":{"task_id":"upstream-task","status":"completed","url":"https://cdn.example.com/result.mp4?signature=fixture"},"clientRequest":{"method":"GET","headers":{"Range":"bytes=0-1023","Authorization":"Bearer private-client-fixture"}}}],
+      "expected": {"url":"https://cdn.example.com/result.mp4?signature=fixture","method":"GET","credentialless":true}
+    },
+    {
+      "name": "HEAD content uses the same stable artifact",
+      "hook": "buildContentRequest",
+      "args": [{"artifactKey":"video","upstreamTaskId":"upstream-task","data":{"status":"completed","video_url":"https://cdn.example.com/result.mp4"},"clientRequest":{"method":"HEAD","headers":{}}}],
+      "expected": {"url":"https://cdn.example.com/result.mp4","method":"HEAD","credentialless":true}
+    },
+    {
+      "name": "unknown artifact key is rejected",
+      "hook": "buildContentRequest",
+      "args": [{"artifactKey":"audio","data":{"status":"completed","url":"https://cdn.example.com/result.mp4"},"clientRequest":{"method":"GET","headers":{}}}],
+      "expectedError": "artifact_not_found"
+    },
+    {
+      "name": "POST cannot be used for public content",
+      "hook": "buildContentRequest",
+      "args": [{"artifactKey":"video","data":{"status":"completed","url":"https://cdn.example.com/result.mp4"},"clientRequest":{"method":"POST","headers":{}}}],
+      "expectedError": "成品只支持 GET 或 HEAD"
+    },
+    {
+      "name": "content must belong to the private upstream task",
+      "hook": "buildContentRequest",
+      "args": [{"artifactKey":"video","upstreamTaskId":"other-task","data":{"task_id":"upstream-task","status":"completed","url":"https://cdn.example.com/result.mp4"},"clientRequest":{"method":"GET","headers":{}}}],
+      "expectedError": "成品任务 ID 与当前任务不一致"
+    },
+    {
+      "name": "video protocol preserves custom billing fields",
+      "hook": "protocols",
+      "path": ["openai_video", "render"],
+      "args": [{},{"task_id":"new-public","status":"SUCCESS","data":{"status":"completed","url":"https://cdn.example.com/result.mp4"}}],
+      "expected": {"generation_status":"succeeded","billing_status":"usage_available","usage":{"calls":1},"video_url":"https://cdn.example.com/result.mp4"}
+    },
+    {
+      "name": "native created response uses public task ID",
+      "hook": "native",
+      "member": "created",
+      "args": [{},{"task_id":"new-public","status":"SUBMITTED"}],
+      "expected": {"id":"new-public","status":"queued"}
+    },
+    {
+      "name": "native retrieval does not treat host timeout as free failure",
+      "hook": "native",
+      "member": "retrieve",
+      "args": [{},{"task_id":"new-public","status":"FAILURE","data":{"status":"in_progress"}}],
+      "expected": {"id":"new-public","generation_status":"unknown","billing_status":"submission_unknown","usage":null,"notice":"New 已结束查询，但上游生成结果未确认；保留画布预扣，请核对原任务，不要重复生成"}
+    },
+    {
+      "name": "native error renderer",
+      "hook": "native",
+      "member": "error",
+      "args": [{},{"code":"invalid_request","message":"fixture error","httpStatus":400,"retryable":false}],
+      "expected": {"error":{"code":"invalid_request","message":"fixture error"}}
+    }
+  ]
+}

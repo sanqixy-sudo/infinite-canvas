@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"math/rand"
 	"net/http"
 	"net/url"
 	"slices"
@@ -26,9 +25,7 @@ var adminModelHTTPClient = &http.Client{Timeout: 30 * time.Second}
 func PublicSettings() (model.PublicSetting, error) {
 	settings, err := repository.GetSettings()
 	settings = normalizeSettings(settings)
-	settings.Public.ModelChannel.Channels = publicChannelInfos(settings.Private.Channels, settings.Public.ModelChannel.AvailableModels, settings.Public.ModelChannel.AvailableWorkflows)
-	appendGatewayPublic(&settings.Public, settings.Private.Gateway)
-	return settings.Public, err
+	return projectModelAccess(settings), err
 }
 
 func UserCanUseRemoteModelChannel(user model.AuthUser) bool {
@@ -48,6 +45,8 @@ func AdminSettings() (model.Settings, error) {
 }
 
 func SaveSettings(settings model.Settings) (model.Settings, error) {
+	storageProviderLocationsMu.Lock()
+	defer storageProviderLocationsMu.Unlock()
 	saved, err := repository.GetSettings()
 	if err != nil {
 		return model.Settings{}, err
@@ -62,7 +61,8 @@ func SaveSettings(settings model.Settings) (model.Settings, error) {
 	keepPrivateStorageSecrets(&settings, saved)
 	// Gateway configuration has its own administrator endpoint.
 	settings.Private.Gateway = saved.Private.Gateway
-	if err:=validateGatewayChannelConflicts(settings);err!=nil{return model.Settings{},err}
+	settings.Private.ModelAccess = saved.Private.ModelAccess
+	workflowChannels:=[]model.ModelChannel{};for _,channel:=range settings.Private.Channels{if isWorkflowChannelProtocol(channel.Protocol){workflowChannels=append(workflowChannels,channel)}};for _,channel:=range saved.Private.Channels{if !isWorkflowChannelProtocol(channel.Protocol){workflowChannels=append(workflowChannels,channel)}};settings.Private.Channels=workflowChannels
 	settings.Public = normalizePublicSettingWithChannels(settings.Public, settings.Private.Channels)
 	settings.Public.Storage = publicStorageSetting(settings.Private.Storage)
 	for _, channel := range settings.Private.Channels {
@@ -84,7 +84,7 @@ func SaveSettings(settings model.Settings) (model.Settings, error) {
 			return model.Settings{}, safeMessageError{message: "已启用的 S3/R2 配置不完整或 Endpoint 无效"}
 		}
 	}
-	result, err := repository.SaveSettings(settings, now())
+	result, err := repository.SaveGeneralSettings(settings, now())
 	if err == nil {
 		RefreshPromptSyncScheduler()
 		RefreshStorageCapacityScheduler()
@@ -273,13 +273,10 @@ func ModelCost(modelName string) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	modelName = strings.TrimSpace(modelName)
-	for _, item := range normalizePublicSetting(settings.Public).ModelChannel.ModelCosts {
-		if item.Model == modelName {
-			return item.Credits, nil
-		}
-	}
-	return 0, safeMessageError{message: "模型未配置算力点价格"}
+	if strings.HasPrefix(modelName,"workflow:system:")&&slices.Contains(settings.Public.ModelChannel.AvailableWorkflows,modelName){for _,cost:=range settings.Public.ModelChannel.ModelCosts{if cost.Model==modelName{return cost.Credits,nil}};return 0,safeMessageError{message:"工作流未配置算力点价格"}}
+	m,_,err:=resolvePublishedModel(settings,strings.TrimSpace(modelName),"")
+	if err!=nil{return 0,err};if m.Kind=="video"{return 0,safeMessageError{message:"视频生成须先获取对应规格报价"}}
+	return m.Credits,nil
 }
 
 func normalizePrivateSetting(setting model.PrivateSetting) model.PrivateSetting {
@@ -312,8 +309,7 @@ func normalizePrivateSetting(setting model.PrivateSetting) model.PrivateSetting 
 func hidePrivateAPIKeys(settings model.Settings) model.Settings {
 	settings.Private.Gateway = publicGatewayConfig(settings.Private.Gateway)
 	for i := range settings.Private.Channels {
-		settings.Private.Channels[i].APIKey = ""
-		settings.Private.Channels[i].UploadAPIKey = ""
+		settings.Private.Channels[i] = hideChannelKeys(settings.Private.Channels[i])
 	}
 	for i := range settings.Private.Storage.Providers {
 		settings.Private.Storage.Providers[i].SecretAccessKey = ""
@@ -373,37 +369,8 @@ func SelectModelChannelForModel(modelName string, channelID string, publicOnly b
 	if err != nil {
 		return model.ModelChannel{}, err
 	}
-	privateChannels := normalizePrivateSetting(settings.Private).Channels
-	if publicOnly {
-		selected := filterEnabledModels(settings.Public.ModelChannel.AvailableModels, enabledChannelModels(privateChannels))
-		if !slices.Contains(selected, modelName) {
-			return model.ModelChannel{}, safeMessageError{message: "模型未开放"}
-		}
-	}
-	channels := modelChannelsForModel(privateChannels, modelName)
-	if len(channels) == 0 {
-		return model.ModelChannel{}, errors.New("没有可用模型渠道")
-	}
-	if strings.TrimSpace(channelID) != "" {
-		for _, channel := range channels {
-			if channel.ID == channelID {
-				return channel, nil
-			}
-		}
-		return model.ModelChannel{}, errors.New("指定模型渠道不可用")
-	}
-	total := 0
-	for _, channel := range channels {
-		total += channel.Weight
-	}
-	hit := rand.Intn(total)
-	for _, channel := range channels {
-		hit -= channel.Weight
-		if hit < 0 {
-			return channel, nil
-		}
-	}
-	return channels[0], nil
+	_,channel,err:=resolvePublishedModel(settings,modelName,strings.TrimSpace(channelID))
+	return channel,err
 }
 
 func HTTPClientForChannel(channel model.ModelChannel) *http.Client {
@@ -460,7 +427,7 @@ func isArkAgentPlanChannel(channel model.ModelChannel) bool {
 func enabledChannelModels(channels []model.ModelChannel) []string {
 	models := []string{}
 	for _, channel := range channels {
-		if !channel.Enabled || isWorkflowChannelProtocol(channel.Protocol) || strings.TrimSpace(channel.BaseURL) == "" || strings.TrimSpace(channel.APIKey) == "" {
+		if !channel.Enabled || isWorkflowChannelProtocol(channel.Protocol) || strings.TrimSpace(channel.BaseURL) == "" || len(activeChannelKeys(channel)) == 0 {
 			continue
 		}
 		models = append(models, channel.Models...)
@@ -554,11 +521,20 @@ func normalizeModelChannel(channel model.ModelChannel) model.ModelChannel {
 }
 
 func isWorkflowChannelProtocol(protocol string) bool {
-	return protocol == "runninghub" || protocol == "comfyui"
+	return model.IsWorkflowChannelProtocol(protocol)
 }
 
 func resolveAdminChannel(index *int, channel model.ModelChannel) (model.ModelChannel, error) {
 	resolved := normalizeModelChannel(channel)
+	if !isWorkflowChannelProtocol(resolved.Protocol) {
+		needsSaved:=strings.TrimSpace(resolved.APIKey)=="";if len(resolved.Keys)>0{needsSaved=slices.ContainsFunc(resolved.Keys,func(key model.ModelChannelKey)bool{return strings.TrimSpace(key.APIKey)==""})}
+		var saved model.ModelChannel
+		if needsSaved{settings,err:=repository.GetSettings();if err!=nil{return model.ModelChannel{},err};for _,candidate:=range settings.Private.Channels{if candidate.ID==resolved.ID{saved=candidate;break}}}
+		if err:=prepareChannelKeys(&resolved,saved);err!=nil{return model.ModelChannel{},err}
+		resolved=previewChannelKey(resolved)
+		if resolved.BaseURL==""||resolved.APIKey==""{return model.ModelChannel{},safeMessageError{message:"缺少接口地址或有效 API Key"}}
+		return resolved,nil
+	}
 	if strings.TrimSpace(resolved.APIKey) == "" {
 		settings, err := repository.GetSettings()
 		if err != nil {
@@ -573,6 +549,7 @@ func resolveAdminChannel(index *int, channel model.ModelChannel) (model.ModelCha
 			savedChannel, found = findSavedChannel(resolved, saved)
 		}
 		if found {
+			if !isWorkflowChannelProtocol(resolved.Protocol)&&resolved.BaseURL!=""{target,err:=modelAccessAddress(resolved.BaseURL);old,_:=url.Parse(savedChannel.BaseURL);if err!=nil||old==nil||target.Scheme!=old.Scheme||!strings.EqualFold(target.Host,old.Host){return model.ModelChannel{},safeMessageError{message:"更换渠道站点后须重新填写 API Key"}}}
 			resolved.APIKey = savedChannel.APIKey
 			if resolved.BaseURL == "" {
 				resolved.BaseURL = savedChannel.BaseURL
@@ -1160,7 +1137,7 @@ func modelChannelsForModel(channels []model.ModelChannel, modelName string) []mo
 		if isWorkflowChannelProtocol(channel.Protocol) {
 			continue
 		}
-		if !channel.Enabled || channel.BaseURL == "" || channel.APIKey == "" {
+		if !channel.Enabled || channel.BaseURL == "" || len(activeChannelKeys(channel)) == 0 {
 			continue
 		}
 		for _, item := range channel.Models {
@@ -1202,7 +1179,7 @@ func publicChannelInfos(channels []model.ModelChannel, availableModels, availabl
 			}
 			continue
 		}
-		if !channel.Enabled || strings.TrimSpace(channel.BaseURL) == "" || strings.TrimSpace(channel.APIKey) == "" || len(channel.Models) == 0 {
+		if !channel.Enabled || strings.TrimSpace(channel.BaseURL) == "" || len(activeChannelKeys(channel)) == 0 || len(channel.Models) == 0 {
 			continue
 		}
 		models := filterEnabledModels(channel.Models, availableModels)

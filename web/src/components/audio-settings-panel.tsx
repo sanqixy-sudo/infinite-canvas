@@ -1,5 +1,7 @@
 "use client";
 
+import { modelNameForConfig } from "@/lib/model-access";
+
 import { Select } from "antd";
 import { type ReactNode } from "react";
 
@@ -28,13 +30,13 @@ type AudioSettingsPanelProps = {
 export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: AudioSettingsPanelProps) {
     const model = config.model || config.audioModel || "";
     const grok = isGrok2APITtsConfig(config, model);
-    const gemini = isGeminiTtsModel(model) && isGeminiConfig(config, model);
+    const gemini = isGeminiTtsModel(modelNameForConfig(config, model)) && isGeminiConfig(config, model);
 
     return (
         <ImageSettingsTheme theme={theme}>
             <div className={className} style={{ color: theme.node.text }} onMouseDown={(event) => event.stopPropagation()}>
                 {showTitle ? <div className="text-lg font-semibold">音频设置</div> : null}
-                {gemini ? <GeminiAudioSettings config={config} onConfigChange={onConfigChange} theme={theme} /> : isMimoTtsModel(model) ? <MiMoAudioSettings config={config} model={model} onConfigChange={onConfigChange} theme={theme} /> : <AudioSpeechSettings config={config} model={model} glm={isGlmTtsModel(model)} grok={grok} onConfigChange={onConfigChange} theme={theme} />}
+                {gemini ? <GeminiAudioSettings config={config} onConfigChange={onConfigChange} theme={theme} /> : isMimoTtsModel(modelNameForConfig(config, model)) ? <MiMoAudioSettings config={config} model={model} onConfigChange={onConfigChange} theme={theme} /> : <AudioSpeechSettings config={config} model={model} glm={isGlmTtsModel(modelNameForConfig(config, model))} grok={grok} onConfigChange={onConfigChange} theme={theme} />}
             </div>
         </ImageSettingsTheme>
     );
@@ -53,7 +55,7 @@ function MiMoAudioSettings({ config, model, onConfigChange, theme }: { config: A
 
     return (
         <>
-            {isMimoPresetTtsModel(model) ? (
+            {isMimoPresetTtsModel(modelNameForConfig(config, model)) ? (
                 <SettingGroup title="声音" color={theme.node.muted}>
                     <div className="grid grid-cols-4 gap-2.5">
                         {mimoTtsVoiceOptions.map((item) => (
@@ -64,7 +66,7 @@ function MiMoAudioSettings({ config, model, onConfigChange, theme }: { config: A
                     </div>
                 </SettingGroup>
             ) : null}
-            {isMimoVoiceDesignModel(model) ? (
+            {isMimoVoiceDesignModel(modelNameForConfig(config, model)) ? (
                 <SettingGroup title="音色描述" color={theme.node.muted}>
                     <textarea
                         value={config.mimoVoiceDesignPrompt || ""}
@@ -85,7 +87,7 @@ function MiMoAudioSettings({ config, model, onConfigChange, theme }: { config: A
                     ))}
                 </div>
             </SettingGroup>
-            {isMimoPresetTtsModel(model) || isMimoVoiceCloneModel(model) ? (
+            {isMimoPresetTtsModel(modelNameForConfig(config, model)) || isMimoVoiceCloneModel(modelNameForConfig(config, model)) ? (
                 <SettingGroup title="声音指令" color={theme.node.muted}>
                     <textarea
                         value={config.audioInstructions || ""}
