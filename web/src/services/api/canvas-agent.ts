@@ -1,4 +1,6 @@
+import { assertModelSelection, applyModelRequestOptions, modelAccessCapabilities, modelNameForConfig, modelRequestOptions, withModelRequestConfig } from "@/lib/model-access";
 import { mimoTextModels } from "@/lib/mimo-tts";
+import { requireCloudModelAccess } from "./cloud-model-access";
 import { dataUrlToGeminiInlineData, geminiActionUrl, geminiDirectHeaders, geminiErrorMessage, isGeminiConfig } from "@/lib/gemini";
 import { aiApiUrl, aiHeaders, ImageRequestError, isEventStreamResponse, readJsonServerSentEvents, refreshRemoteUser } from "@/services/api/image";
 import { imageToDataUrl } from "@/services/image-storage";
@@ -101,20 +103,25 @@ type CanvasAgentAiConfig = AiConfig & { textReasoningEnabled?: boolean; textStre
 function applyCanvasAgentReasoning(body: Record<string, unknown>, config: CanvasAgentAiConfig, mode: "chat" | "responses" | "gemini") {
     if (!config.textReasoningEnabled) return;
     if (mode === "responses") body.reasoning = { effort: "high" };
-    else if (mode === "gemini") body.generationConfig = { ...((body.generationConfig as Record<string, unknown> | undefined) || {}), thinkingConfig: config.model.toLowerCase().includes("2.5") ? { thinkingBudget: -1 } : { thinkingLevel: "high" } };
+    else if (mode === "gemini") body.generationConfig = { ...((body.generationConfig as Record<string, unknown> | undefined) || {}), thinkingConfig: modelNameForConfig(config).toLowerCase().includes("2.5") ? { thinkingBudget: -1 } : { thinkingLevel: "high" } };
     else if (channelProtocolForConfig(config) === "mimo") body.thinking = { type: "enabled" };
     else body.reasoning_effort = "high";
 }
 
 export async function requestCanvasAgentTurn(input: RequestCanvasAgentTurnInput): Promise<CanvasAgentModelTurn> {
-    const requestConfig = {
+    requireCloudModelAccess(input.config);
+    const requestConfig: CanvasAgentAiConfig = withModelRequestConfig({
         ...input.config,
         model: input.config.textModel || input.config.model,
         activeChannelId: input.config.textChannelId || input.config.activeChannelId,
         textChannelId: input.config.textChannelId,
-    };
+    });
+    assertModelSelection(requestConfig);
+    const caps = modelAccessCapabilities(requestConfig), options = modelRequestOptions(requestConfig);
+    if (caps?.vision === false && hasImageContent(input.messages)) throw new Error("此文字模型不支持图片输入，请选择支持视觉的模型");
+    if (options.stream !== undefined) requestConfig.textStreaming = options.stream;
     let messages = input.messages;
-    let toolMode = input.toolMode;
+    let toolMode = caps?.tools === false || caps?.structuredOutput === false && input.toolMode === "structured-json" ? "prompt-json" as const : input.toolMode;
     let requestError: unknown;
 
     for (let attempt = 0; attempt < 4; attempt++) {
@@ -133,7 +140,7 @@ export async function requestCanvasAgentTurn(input: RequestCanvasAgentTurnInput)
                 continue;
             }
             if (toolMode === "native" && isToolCompatibilityError(error, "tools")) {
-                toolMode = "structured-json";
+                toolMode = caps?.structuredOutput === false ? "prompt-json" : "structured-json";
                 continue;
             }
             if (toolMode === "structured-json" && isToolCompatibilityError(error, "structured-json")) {
@@ -188,6 +195,7 @@ async function requestCompletion(config: CanvasAgentAiConfig, systemPrompt: stri
     }
     if (jsonSchema) body.response_format = { type: "json_schema", json_schema: { name: "canvas_agent_actions", schema: jsonSchema } };
     applyCanvasAgentReasoning(body, config, "chat");
+    applyModelRequestOptions(body, config, "text");
 
     const response = await fetch(aiApiUrl(config, "/chat/completions"), {
         method: "POST",
@@ -251,7 +259,7 @@ async function requestCompletion(config: CanvasAgentAiConfig, systemPrompt: stri
     if (choice?.finish_reason && /^(?:length|content_filter|max_tokens)$/i.test(choice.finish_reason)) {
         throw new CanvasAgentRequestError("文本模型输出未完成：" + choice.finish_reason, response.status);
     }
-    const normalizedModel = config.model.trim().toLowerCase();
+    const normalizedModel = modelNameForConfig(config).trim().toLowerCase();
     const preservesReasoningContent = normalizedModel.startsWith("glm-") || mimoTextModels.some((model) => model === normalizedModel);
     const reasoningContent = preservesReasoningContent && typeof message.reasoning_content === "string" ? message.reasoning_content : undefined;
 
@@ -296,6 +304,7 @@ async function requestResponsesCompletion(config: CanvasAgentAiConfig, systemPro
     }
     if (jsonSchema) body.text = { format: { type: "json_schema", name: "canvas_agent_actions", schema: jsonSchema } };
     applyCanvasAgentReasoning(body, config, "responses");
+    applyModelRequestOptions(body, config, "text");
 
     const response = await fetch(aiApiUrl(config, "/responses"), {
         method: "POST",
@@ -390,6 +399,8 @@ async function requestGeminiCompletion(config: CanvasAgentAiConfig, systemPrompt
         ...(jsonSchema ? { generationConfig: { responseFormat: { text: { mimeType: "application/json", schema: jsonSchema } } } } : {}),
     };
     applyCanvasAgentReasoning(body, config, "gemini");
+    const maxTokens = modelRequestOptions(config).maxTokens;
+    if (maxTokens) Object.assign(body, { generationConfig: { ...body.generationConfig, maxOutputTokens: maxTokens } });
     const proxy = Boolean(aiApiUrl(config, "/chat/completions").startsWith("/api/"));
     const channel = localChannelForActiveModel(config);
     const { model: _model, stream: _stream, ...nativeBody } = body;

@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Settings2 } from "lucide-react";
-import { Button } from "antd";
+import { Button, ConfigProvider } from "antd";
 
 import { AudioSettingsPanel, type AudioSettingKey } from "@/components/audio-settings-panel";
 import { isAutoDLConfig } from "@/lib/autodl";
+import { modelNameForConfig } from "@/lib/model-access";
 import { audioFormatLabel, audioSpeedLabel, audioVoiceLabel, glmTtsVoiceLabel, isGlmTtsModel, normalizeGlmTtsFormat, normalizeGlmTtsSpeed } from "@/lib/audio-generation";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { isGrok2APITtsConfig, normalizeGrokTtsFormat, normalizeGrokTtsLanguage, normalizeGrokTtsSpeed } from "@/lib/grok-tts";
@@ -17,6 +18,7 @@ import { useThemeStore } from "@/stores/use-theme-store";
 import type { AiConfig } from "@/stores/use-config-store";
 import { ResourceSinglePicker, type CanvasVideoResourceOption } from "./canvas-video-settings-popover";
 import type { CanvasNodeMetadata } from "../types";
+import { useCanvasPopoverPosition } from "../hooks/use-canvas-popover-position";
 
 export type CanvasAudioSettingKey = AudioSettingKey;
 
@@ -26,41 +28,52 @@ type CanvasAudioSettingsPopoverProps = {
     resourceOptions?: CanvasVideoResourceOption[];
     metadata?: CanvasNodeMetadata;
     onMetadataChange?: (patch: Partial<CanvasNodeMetadata>) => void;
+    onOpenChange?: (open: boolean) => void;
     buttonClassName?: string;
     placement?: "topLeft" | "top" | "topRight" | "bottomLeft" | "bottom" | "bottomRight";
 };
 
-export function CanvasAudioSettingsPopover({ config, onConfigChange, resourceOptions = [], metadata, onMetadataChange, buttonClassName, placement = "topLeft" }: CanvasAudioSettingsPopoverProps) {
+export function CanvasAudioSettingsPopover({ config, onConfigChange, resourceOptions = [], metadata, onMetadataChange, onOpenChange, buttonClassName, placement = "topLeft" }: CanvasAudioSettingsPopoverProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const buttonRef = useRef<HTMLSpanElement>(null);
     const panelRef = useRef<HTMLDivElement>(null);
+    const popupClassName = `canvas-audio-settings-${useId()}`;
     const [open, setOpen] = useState(false);
-    const [buttonRect, setButtonRect] = useState<DOMRect | null>(null);
+    const positionStyle = useCanvasPopoverPosition(open, buttonRef, panelRef, 300, placement);
 
     useEffect(() => {
         if (!open) return;
-        const syncPosition = () => setButtonRect(buttonRef.current?.getBoundingClientRect() || null);
+        onOpenChange?.(true);
+        return () => onOpenChange?.(false);
+    }, [open, onOpenChange]);
+
+    useEffect(() => {
+        if (!open) return;
         const closeOnOutsidePointer = (event: PointerEvent) => {
             const target = event.target;
             if (!(target instanceof Node)) return;
             if (buttonRef.current?.contains(target) || panelRef.current?.contains(target)) return;
+            if (target instanceof Element && target.closest(`.${CSS.escape(popupClassName)}`)) return;
             setOpen(false);
         };
 
-        syncPosition();
-        window.addEventListener("resize", syncPosition);
-        window.addEventListener("scroll", syncPosition, true);
         window.addEventListener("pointerdown", closeOnOutsidePointer, true);
         return () => {
-            window.removeEventListener("resize", syncPosition);
-            window.removeEventListener("scroll", syncPosition, true);
             window.removeEventListener("pointerdown", closeOnOutsidePointer, true);
         };
-    }, [open]);
+    }, [open, popupClassName]);
 
     const audioOptions = useMemo(() => resourceOptions.filter((item) => item.kind === "audio"), [resourceOptions]);
     const cloneAudioNodeId = validCloneAudioNodeId(isAutoDLConfig(config) ? metadata?.referenceAudioNodeId : metadata?.mimoVoiceCloneAudioNodeId, audioOptions);
-    const panel = open && buttonRect ? <AudioSettingsPortal buttonRect={buttonRect} panelRef={panelRef} placement={placement} theme={theme} config={config} onConfigChange={onConfigChange} audioOptions={audioOptions} cloneAudioNodeId={cloneAudioNodeId} onMetadataChange={onMetadataChange} /> : null;
+    const panel = open ? (
+        <ConfigProvider
+            theme={{ token: { controlHeight: 30, fontSize: 12 }, components: { Select: { optionHeight: 28, optionFontSize: 12 } } }}
+            getPopupContainer={() => document.body}
+            select={{ classNames: { popup: { root: popupClassName } }, styles: { popup: { root: { zIndex: 1300, background: theme.node.panel, maxHeight: "min(224px, calc(50dvh - 24px))", overflowY: "auto" } } } }}
+        >
+            <AudioSettingsPortal positionStyle={positionStyle} panelRef={panelRef} theme={theme} config={config} onConfigChange={onConfigChange} audioOptions={audioOptions} cloneAudioNodeId={cloneAudioNodeId} onMetadataChange={onMetadataChange} />
+        </ConfigProvider>
+    ) : null;
 
     return (
         <>
@@ -74,34 +87,24 @@ export function CanvasAudioSettingsPopover({ config, onConfigChange, resourceOpt
     );
 }
 
-function AudioSettingsPortal({ buttonRect, panelRef, placement, theme, config, onConfigChange, audioOptions, cloneAudioNodeId, onMetadataChange }: { buttonRect: DOMRect; panelRef: RefObject<HTMLDivElement | null>; placement: CanvasAudioSettingsPopoverProps["placement"]; theme: (typeof canvasThemes)[keyof typeof canvasThemes]; config: AiConfig; onConfigChange: CanvasAudioSettingsPopoverProps["onConfigChange"]; audioOptions: CanvasVideoResourceOption[]; cloneAudioNodeId: string; onMetadataChange?: CanvasAudioSettingsPopoverProps["onMetadataChange"] }) {
-    const width = 356;
-    const gap = 8;
-    const margin = 12;
-    const alignRight = placement?.endsWith("Right");
-    const alignCenter = placement === "top" || placement === "bottom";
-    const left = alignCenter ? buttonRect.left + buttonRect.width / 2 - width / 2 : alignRight ? buttonRect.right - width : buttonRect.left;
-    const topPlacement = placement?.startsWith("top");
+function AudioSettingsPortal({ positionStyle, panelRef, theme, config, onConfigChange, audioOptions, cloneAudioNodeId, onMetadataChange }: { positionStyle: CSSProperties; panelRef: RefObject<HTMLDivElement | null>; theme: (typeof canvasThemes)[keyof typeof canvasThemes]; config: AiConfig; onConfigChange: CanvasAudioSettingsPopoverProps["onConfigChange"]; audioOptions: CanvasVideoResourceOption[]; cloneAudioNodeId: string; onMetadataChange?: CanvasAudioSettingsPopoverProps["onMetadataChange"] }) {
     const style = {
-        position: "fixed",
+        ...positionStyle,
         zIndex: 1200,
-        width,
-        left: Math.max(margin, Math.min(window.innerWidth - width - margin, left)),
-        ...(topPlacement ? { bottom: window.innerHeight - buttonRect.top + gap, maxHeight: Math.max(260, buttonRect.top - margin * 2) } : { top: buttonRect.bottom + gap, maxHeight: Math.max(260, window.innerHeight - buttonRect.bottom - margin * 2) }),
-        background: theme.toolbar.panel,
-        borderRadius: 18,
-        boxShadow: "0 18px 54px rgba(28, 25, 23, 0.16)",
-        padding: 18,
+        background: theme.node.panel,
+        borderRadius: 12,
+        boxShadow: "0 8px 28px rgba(0, 0, 0, 0.14)",
+        padding: 12,
         overflowY: "auto",
         color: theme.node.text,
     } as const;
     const model = config.model || config.audioModel || "";
 
     return createPortal(
-        <div ref={panelRef} className="canvas-image-settings-popover" style={style} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
-            <div className="space-y-4">
-                <div className="text-lg font-semibold">音频设置</div>
-                {isMimoVoiceCloneModel(model) || isAutoDLConfig(config, model) ? (
+        <div ref={panelRef} data-canvas-no-zoom className="canvas-image-settings-popover thin-scrollbar overscroll-contain" style={style} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
+            <div className="space-y-3">
+                <div className="text-sm font-semibold">音频设置</div>
+                {isMimoVoiceCloneModel(modelNameForConfig(config, model)) || isAutoDLConfig(config, model) ? (
                     <ResourceSinglePicker
                         label="参考音频"
                         value={cloneAudioNodeId}
@@ -112,7 +115,7 @@ function AudioSettingsPortal({ buttonRect, panelRef, placement, theme, config, o
                         onChange={(value) => onMetadataChange?.(isAutoDLConfig(config, model) ? { referenceAudioNodeId: value || undefined } : { mimoVoiceCloneAudioNodeId: value || undefined })}
                     />
                 ) : null}
-                <AudioSettingsPanel config={config} onConfigChange={onConfigChange} theme={theme} showTitle={false} className="space-y-4" />
+                <AudioSettingsPanel config={config} onConfigChange={onConfigChange} theme={theme} showTitle={false} className="space-y-3 [&_.text-sm]:text-xs [&_.grid]:gap-1.5 [&_.h-9]:h-[30px] [&_[class~='space-y-2.5']]:space-y-1.5 [&_textarea]:h-16 [&_textarea]:px-2 [&_textarea]:py-1.5" />
             </div>
         </div>,
         document.body,
@@ -126,13 +129,14 @@ function validCloneAudioNodeId(value: string | undefined, options: CanvasVideoRe
 
 function audioSettingsSummary(config: AiConfig, cloneAudioNodeId: string, audioOptions: CanvasVideoResourceOption[]) {
     const model = config.model || config.audioModel || "";
-    if (isGeminiTtsModel(model) && isGeminiConfig(config, model)) return normalizeGeminiTtsVoice(config.geminiTtsVoice);
-    if (isGlmTtsModel(model)) return `${glmTtsVoiceLabel(config.glmTtsVoice)} · ${normalizeGlmTtsFormat(config.glmTtsFormat).toUpperCase()} · ${normalizeGlmTtsSpeed(config.glmTtsSpeed)}x`;
+    const upstreamModel = modelNameForConfig(config, model);
+    if (isGeminiTtsModel(upstreamModel) && isGeminiConfig(config, model)) return normalizeGeminiTtsVoice(config.geminiTtsVoice);
+    if (isGlmTtsModel(upstreamModel)) return `${glmTtsVoiceLabel(config.glmTtsVoice)} · ${normalizeGlmTtsFormat(config.glmTtsFormat).toUpperCase()} · ${normalizeGlmTtsSpeed(config.glmTtsSpeed)}x`;
     if (isGrok2APITtsConfig(config, model)) return `${config.grokTtsVoice || "eve"} · ${normalizeGrokTtsLanguage(config.grokTtsLanguage)} · ${normalizeGrokTtsFormat(config.grokTtsFormat).toUpperCase()} · ${normalizeGrokTtsSpeed(config.grokTtsSpeed)}x`;
-    if (!isMimoTtsModel(model)) return `${audioVoiceLabel(config.audioVoice)} · ${audioFormatLabel(config.audioFormat)} · ${audioSpeedLabel(config.audioSpeed)}`;
+    if (!isMimoTtsModel(upstreamModel)) return `${audioVoiceLabel(config.audioVoice)} · ${audioFormatLabel(config.audioFormat)} · ${audioSpeedLabel(config.audioSpeed)}`;
     const format = normalizeMimoTtsFormat(config.mimoTtsFormat).toUpperCase();
-    if (isMimoPresetTtsModel(model)) return `${mimoTtsVoiceLabel(config.mimoTtsVoice)} · ${format}`;
-    if (isMimoVoiceDesignModel(model)) return `音色设计 · ${format}`;
-    if (isMimoVoiceCloneModel(model)) return `${audioOptions.find((item) => item.nodeId === cloneAudioNodeId)?.label || "参考音频"} · ${format}`;
+    if (isMimoPresetTtsModel(upstreamModel)) return `${mimoTtsVoiceLabel(config.mimoTtsVoice)} · ${format}`;
+    if (isMimoVoiceDesignModel(upstreamModel)) return `音色设计 · ${format}`;
+    if (isMimoVoiceCloneModel(upstreamModel)) return `${audioOptions.find((item) => item.nodeId === cloneAudioNodeId)?.label || "参考音频"} · ${format}`;
     return format;
 }

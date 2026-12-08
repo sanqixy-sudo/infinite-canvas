@@ -1,0 +1,13 @@
+{
+  "task_id": "task_fixture_public",
+  "status": "IN_PROGRESS",
+  "progress": "99%",
+  "properties": { "origin_model_name": "doubao-seedance-2-0-fast-260128" },
+  "data": {
+    "id": "private_provider_id",
+    "doubao-id": "private_ark_id",
+    "status": "succeeded",
+    "content": { "video_url": "https://media.example.com/generated.mp4" },
+    "usage": null
+  }
+}

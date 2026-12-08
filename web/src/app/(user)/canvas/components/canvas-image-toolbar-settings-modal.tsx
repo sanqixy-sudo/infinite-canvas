@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Button, Card, Checkbox, Form, Modal, Space, Switch, Tag, Tooltip, Typography, theme as antdTheme } from "antd";
 import { Ellipsis, Image as ImageIcon, Settings2 } from "lucide-react";
+import { canvasThemes } from "@/lib/canvas-theme";
+import { useThemeStore } from "@/stores/use-theme-store";
 
 import type { ImageQuickToolId } from "./canvas-image-toolbar-tools";
 
@@ -51,6 +53,7 @@ export function ImageToolSettingsModal({
     onSave: () => void;
 }) {
     const { token } = antdTheme.useToken();
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const previewToolbarRef = useRef<HTMLDivElement>(null);
     const scrollbarTrackRef = useRef<HTMLInputElement>(null);
     const [previewScroll, setPreviewScroll] = useState<PreviewScroll>({ left: 0, max: 0, viewport: 1, content: 1 });
@@ -124,11 +127,12 @@ export function ImageToolSettingsModal({
             title="自定义工具栏"
             open={open}
             centered
-            width={760}
+            width={600}
             onCancel={onCancel}
             destroyOnHidden
+            styles={{ body: { maxHeight: "calc(100dvh - 180px)", overflowY: "auto" } }}
             footer={
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
                         <span>显示按钮文字</span>
                         <Switch checked={showLabels} onChange={onShowLabelsChange} />
@@ -142,7 +146,7 @@ export function ImageToolSettingsModal({
                 </div>
             }
         >
-            <Typography.Paragraph type="secondary" className="!mb-4">
+            <Typography.Paragraph type="secondary" className="!mb-3">
                 选择你想在图片节点编辑栏中使用的快捷工具。
             </Typography.Paragraph>
 
@@ -154,12 +158,13 @@ export function ImageToolSettingsModal({
                         节点预览
                     </Space>
                 }
-                className="mb-4"
+                className="mb-3"
             >
-                <div className="relative flex min-h-[300px] w-full justify-center pt-20 pb-9">
+                <div className="relative flex min-h-52 w-full justify-center pt-16 pb-8">
                     <div
                         ref={previewToolbarRef}
-                        className="hide-scrollbar absolute left-2 right-2 top-3 z-10 flex h-12 items-center gap-x-2 overflow-x-auto rounded-xl border border-white/10 bg-[#242424] px-2 text-[13px] text-[#f3f3f3] shadow-[0_8px_28px_rgba(0,0,0,.28)]"
+                        className="hide-scrollbar absolute left-2 right-2 top-3 z-10 flex h-12 items-center gap-x-2 overflow-x-auto rounded-xl border px-2 text-[13px]"
+                        style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
                         onScroll={syncPreviewScroll}
                     >
                         {previewTools.map((tool) => (
@@ -167,7 +172,7 @@ export function ImageToolSettingsModal({
                         ))}
                     </div>
                     <div
-                        className="flex h-48 w-full max-w-[360px] flex-col items-center justify-center rounded-xl border"
+                        className="flex h-28 w-full max-w-[260px] flex-col items-center justify-center rounded-xl border"
                         style={{ background: token.colorFillAlter, borderColor: token.colorBorderSecondary, color: token.colorTextSecondary }}
                     >
                         <ImageIcon className="mb-2 size-8" />
@@ -180,8 +185,8 @@ export function ImageToolSettingsModal({
                         max={Math.max(previewScroll.max, 1)}
                         value={Math.min(previewScroll.left, Math.max(previewScroll.max, 1))}
                         disabled={previewScroll.max <= 0}
-                        className="absolute bottom-4 left-10 right-10 h-2.5 cursor-pointer appearance-none bg-transparent disabled:cursor-default [&::-moz-range-thumb]:h-2.5 [&::-moz-range-thumb]:w-[var(--preview-scrollbar-thumb-width)] [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-[#8d9498] [&::-moz-range-track]:h-2.5 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:bg-[#bdc4c8] [&::-webkit-slider-runnable-track]:h-2.5 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[#bdc4c8] [&::-webkit-slider-thumb]:h-2.5 [&::-webkit-slider-thumb]:w-[var(--preview-scrollbar-thumb-width)] [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[#8d9498]"
-                        style={{ "--preview-scrollbar-thumb-width": `${scrollbarThumbWidth}px` } as CSSProperties}
+                        className="absolute bottom-4 left-10 right-10 h-2.5 cursor-pointer appearance-none bg-transparent disabled:cursor-default [&::-moz-range-thumb]:h-2.5 [&::-moz-range-thumb]:w-[var(--preview-scrollbar-thumb-width)] [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-[var(--preview-scrollbar-thumb)] [&::-moz-range-track]:h-2.5 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:bg-[var(--preview-scrollbar-track)] [&::-webkit-slider-runnable-track]:h-2.5 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[var(--preview-scrollbar-track)] [&::-webkit-slider-thumb]:h-2.5 [&::-webkit-slider-thumb]:w-[var(--preview-scrollbar-thumb-width)] [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[var(--preview-scrollbar-thumb)]"
+                        style={{ "--preview-scrollbar-thumb-width": `${scrollbarThumbWidth}px`, "--preview-scrollbar-thumb": theme.node.muted, "--preview-scrollbar-track": theme.toolbar.itemHover } as CSSProperties}
                         onInput={(event) => setPreviewScrollLeft(Number(event.currentTarget.value))}
                         onChange={(event) => setPreviewScrollLeft(Number(event.target.value))}
                     />
@@ -190,7 +195,7 @@ export function ImageToolSettingsModal({
 
             <Form layout="vertical" className="!mb-0">
                 <Form.Item
-                    className="!mb-4"
+                    className="!mb-2"
                     label={
                         <Space size={8}>
                             <span>快捷工具</span>
@@ -200,7 +205,7 @@ export function ImageToolSettingsModal({
                         </Space>
                     }
                 >
-                    <Checkbox.Group value={selectedIds} className="grid w-full gap-3 md:grid-cols-3" onChange={(values) => updateSelectedTools(values as ImageQuickToolId[])}>
+                    <Checkbox.Group value={selectedIds} className="grid w-full gap-2 sm:grid-cols-3" onChange={(values) => updateSelectedTools(values as ImageQuickToolId[])}>
                         {tools.map((tool) => (
                             <Checkbox key={tool.id} value={tool.id} className="m-0">
                                 <span className="inline-flex items-center gap-2">
@@ -217,9 +222,10 @@ export function ImageToolSettingsModal({
 }
 
 function PreviewToolbarItem({ tool, showLabels }: { tool: PreviewTool; showLabels: boolean }) {
+    const { token } = antdTheme.useToken();
     return (
         <Tooltip title={tool.title}>
-            <span className="flex h-12 shrink-0 items-center" style={{ color: tool.danger ? "#ef4444" : undefined }}>
+            <span className="flex h-12 shrink-0 items-center" style={{ color: tool.danger ? token.colorError : undefined }}>
                 <span className={`flex h-9 items-center rounded-lg px-2 ${showLabels ? "gap-2" : "justify-center"}`}>
                     {tool.icon}
                     {showLabels ? <span className="whitespace-nowrap">{tool.label}</span> : null}

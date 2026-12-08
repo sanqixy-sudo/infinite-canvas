@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
@@ -41,6 +42,9 @@ var (
 // DB 初始化并返回全局数据库连接。
 func DB() (*gorm.DB, error) {
 	dbOnce.Do(func() {
+		if dbErr = config.Cfg.ValidateDatabase(); dbErr != nil {
+			return
+		}
 		driver := strings.ToLower(strings.TrimSpace(config.Cfg.StorageDriver))
 		if driver == "" {
 			driver = "sqlite"
@@ -76,6 +80,17 @@ func DB() (*gorm.DB, error) {
 		if dbErr != nil {
 			return
 		}
+		if driver != "sqlite" {
+			var pool *sql.DB
+			pool, dbErr = db.DB()
+			if dbErr != nil {
+				return
+			}
+			pool.SetMaxOpenConns(config.Cfg.DatabaseMaxOpenConns)
+			pool.SetMaxIdleConns(config.Cfg.DatabaseMaxIdleConns)
+			pool.SetConnMaxLifetime(config.Cfg.DatabaseConnMaxLifetime)
+			pool.SetConnMaxIdleTime(config.Cfg.DatabaseConnMaxIdleTime)
+		}
 		dbErr = db.AutoMigrate(
 			&model.User{},
 			&model.CreditLog{},
@@ -88,12 +103,34 @@ func DB() (*gorm.DB, error) {
 			&model.UserConfig{},
 			&model.AICallLog{},
 			&model.StorageObject{},
+			&model.StorageUploadReservation{},
+			&model.PurchaseOrder{},
 			&model.VideoTask{},
 			&model.VideoGenerationLog{},
 			&model.ImageGenerationLog{},
 			&model.CanvasImageTask{},
 			&model.CanvasAudioTask{},
 			&model.CanvasProject{},
+			&model.ProductionProject{},
+			&model.ProductionTaskRecord{},
+			&model.ProductionTaskLink{},
+			&model.ProductionRenderJob{},
+			&model.ProductionRenderLease{},
+			&model.Team{},
+            &model.TeamProject{},
+            &model.TeamAsset{},
+            &model.TeamAudit{},
+            &model.TeamGenerationBudget{},
+            &model.TeamGenerationApproval{},
+            &model.ProductionRenderUpload{},
+			&model.TeamMember{},
+			&model.TeamInvite{},
+			&model.ProductionReview{},
+			&model.ProductionReviewComment{},
+			&model.ProductionEpisode{},
+			&model.ProductionScene{},
+			&model.ProductionAsset{},
+			&model.ProductionShot{},
 			&model.ComfyBridge{},
 			&model.ComfyBridgeRequest{},
 		)
@@ -125,7 +162,8 @@ func ensureMySQLDatabase(dsn string) error {
 	if target == "" {
 		return nil
 	}
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	targetDB, err := sql.Open("mysql", dsn)
 	if err != nil {
 		return err
@@ -163,7 +201,8 @@ func ensurePostgresDatabase(dsn string) error {
 	if target == "" {
 		return nil
 	}
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	conn, err := pgx.ConnectConfig(ctx, cfg)
 	if err == nil {
 		_ = conn.Close(ctx)

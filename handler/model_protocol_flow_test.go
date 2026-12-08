@@ -55,14 +55,13 @@ func TestModelProtocolChannelFlow(t *testing.T) {
 	// Representative channel contracts; model variants and precedence have separate fixtures.
 	tests := []struct {
 		name, protocol, modelName, endpoint, body, path, wantBody, payload, pollPath, pollPayload, wantResponse, message string
-		local                                                                                                            bool
 	}{
 		{name: "Gemini nonstream", protocol: "gemini", modelName: "gemini-text", endpoint: "/chat/completions", body: `{"model":"gemini-text","stream":false,"contents":[]}`, path: "/v1beta/models/gemini-text:generateContent", wantBody: `{"contents":[]}`, payload: `{"candidates":[]}`},
 		{name: "Gemini stream", protocol: "gemini", modelName: "gemini-text", endpoint: "/chat/completions", body: `{"model":"gemini-text","stream":true,"contents":[]}`, path: "/v1beta/models/gemini-text:streamGenerateContent?alt=sse", wantBody: `{"contents":[]}`, payload: `{"candidates":[]}`},
 		{name: "MiMo audio", protocol: "mimo", modelName: "mimo-v2.5-tts", endpoint: "/audio/speech", body: `{"model":"mimo-v2.5-tts","input":" hello "}`, path: "/v1/chat/completions", wantBody: `{"model":"mimo-v2.5-tts","messages":[{"role":"assistant","content":"hello"}],"audio":{"format":"wav","voice":"冰糖"}}`, payload: `{"choices":[{"message":{"audio":{"data":"AQID"}}}]}`, wantResponse: "\x01\x02\x03"},
 		{name: "APIMart edit create and poll", protocol: "apimart", endpoint: "/images/edits", body: `{"model":"future-model","prompt":"scene"}`, path: "/v1/images/generations", payload: `{"code":200,"data":[{"task_id":"upstream-job","status":"submitted"}]}`, pollPath: "/v1/tasks/upstream-job?language=zh", pollPayload: `{"code":200,"data":{"id":"upstream-job","status":"completed","result":{"images":[{"url":"https://media.invalid/image"}]}}}`, wantResponse: `{"data":[{"url":"https://media.invalid/image"}]}`},
 		{name: "KIE Grok client tasks", protocol: "kie", modelName: "grok-imagine-image-2-0/text-to-image", endpoint: "/images/generations", body: `{"model":"grok-imagine-image-2-0/text-to-image","prompt":"scene"}`, path: "/v1/client/tasks", wantBody: `{"model":"grok-imagine-image-2-0/text-to-image","input":{"prompt":"scene"}}`, payload: `{"code":200,"data":{"taskId":"upstream-job"}}`, pollPath: "/v1/jobs/recordInfo?taskId=upstream-job", pollPayload: `{"code":200,"data":{"taskId":"upstream-job","state":"success","resultJson":{"resultUrls":["https://media.invalid/image"]}}}`, wantResponse: `{"data":[{"url":"https://media.invalid/image"}]}`},
-		{name: "KIE video create", protocol: "kie", endpoint: "/videos", body: `{"model":"future-model","prompt":"scene","seconds":7}`, path: "/v1/jobs/createTask", wantBody: `{"model":"future-model","input":{"prompt":"scene","duration":7}}`, payload: `{"code":200,"data":{"taskId":"upstream-job"}}`, local: true, pollPath: "/v1/jobs/recordInfo?taskId=upstream-job", pollPayload: `{"code":200,"data":{"taskId":"upstream-job","state":"success","resultJson":{"resultUrls":["https://media.invalid/video"]}}}`},
+		{name: "KIE video create", protocol: "kie", endpoint: "/videos", body: `{"model":"future-model","prompt":"scene","seconds":7}`, path: "/v1/jobs/createTask", wantBody: `{"model":"future-model","input":{"prompt":"scene","duration":7}}`, payload: `{"code":200,"data":{"taskId":"upstream-job"}}`, pollPath: "/v1/jobs/recordInfo?taskId=upstream-job", pollPayload: `{"code":200,"data":{"taskId":"upstream-job","state":"success","resultJson":{"resultUrls":["https://media.invalid/video"]}}}`},
 		{name: "APIMart video create", protocol: "apimart", endpoint: "/videos", body: `{"model":"future-model","prompt":"scene","seconds":"7s"}`, path: "/v1/videos/generations", wantBody: `{"model":"future-model","prompt":"scene","duration":7}`, payload: `{"code":200,"data":[{"task_id":"upstream-job","status":"submitted"}]}`, pollPath: "/v1/tasks/upstream-job?language=zh", pollPayload: `{"code":200,"data":{"id":"upstream-job","status":"completed","result":{"videos":[{"url":"https://media.invalid/video"}]}}}`},
 		{name: "MiniMax video create", protocol: "minimax", modelName: "MiniMax-H3", endpoint: "/videos", body: `{"model":"MiniMax-H3","prompt":"scene"}`, path: "/v2/video_generation", payload: `{"task_id":"upstream-job","status":"processing"}`, pollPath: "/v2/query/video_generation/upstream-job", pollPayload: `{"task":{"id":"upstream-job","status":"success","content":{"url":"https://media.invalid/video"}}}`},
 		{name: "Grok video create", protocol: "grok2api", modelName: "grok-imagine-video", endpoint: "/videos", body: `{"model":"grok-imagine-video","prompt":"scene"}`, path: "/v1/videos/generations", payload: `{"id":"upstream-job","status":"processing"}`},
@@ -80,21 +79,12 @@ func TestModelProtocolChannelFlow(t *testing.T) {
 			test.body = firstNonEmpty(test.body, `{"model":"future-model"}`)
 			test.wantBody = firstNonEmpty(test.wantBody, test.body)
 			channel := model.ModelChannel{ID: "channel", Name: "fixture", Protocol: test.protocol, BaseURL: "https://upstream.invalid", APIKey: "remote-key", Models: []string{test.modelName}, Enabled: true, Weight: 1}
-			if _, err := repository.SaveSettings(model.Settings{Private: model.PrivateSetting{Channels: []model.ModelChannel{channel}}}, "fixture"); err != nil {
+			kind,mode:="text","chat";if strings.HasPrefix(test.endpoint,"/images/"){kind,mode="image","images"};if test.endpoint=="/audio/speech"{kind,mode="audio","speech"}
+			published:=model.PublishedModel{ID:"published-fixture",Name:"fixture",Kind:kind,APIMode:mode,ChannelID:channel.ID,UpstreamModel:test.modelName,Enabled:true,Capabilities:model.ModelAccessCapabilities{ImageEdit:true,MaxImages:4}}
+			if _, err := repository.SaveSettings(model.Settings{Private: model.PrivateSetting{Channels: []model.ModelChannel{channel},ModelAccess:model.ModelAccessSetting{Enabled:true,Models:[]model.PublishedModel{published}}}}, "fixture"); err != nil {
 				t.Fatal(err)
 			}
 			key, localID := channel.APIKey, ""
-			if test.local {
-				key, localID = "local-key", channel.ID
-				channel.APIKey = key
-				body, err := json.Marshal(map[string]any{"localChannels": []model.ModelChannel{channel}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := db.Save(&model.UserConfig{UserID: user.ID, ModelConfig: string(body)}).Error; err != nil {
-					t.Fatal(err)
-				}
-			}
 			calls, closed, wantCalls := 0, 0, 1
 			if test.pollPath != "" {
 				wantCalls = 2
@@ -121,8 +111,23 @@ func TestModelProtocolChannelFlow(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: &protocolResponseBody{Reader: strings.NewReader(payload), closed: &closed}}, nil
 			})
+			if test.endpoint=="/videos" {
+				// These protocols remain adapter contracts. The public video entry now
+				// requires the New/gateway quote and immutable submission snapshot.
+				path:=resolveAIProxyPath(channel,test.modelName,"/videos")
+				body,contentType,err:=normalizeVideoCreateBody([]byte(test.body),"application/json",test.modelName,channel,path);if err!=nil{t.Fatal(err)}
+				req,err:=http.NewRequest(http.MethodPost,service.BuildModelChannelURL(channel,path),strings.NewReader(string(body)));if err!=nil{t.Fatal(err)};req.Header.Set("Content-Type",contentType);service.SetModelChannelAuthHeader(req,channel)
+				payload,status,err:=doAIRequest(req,channel);if err!=nil||status!=200{t.Fatalf("adapter request: status=%d err=%v",status,err)}
+				transformed:=transformVideoCreatePayload(payload,req,channel,test.modelName);message:=readVideoCreateErrorMessage(payload,transformed,channel,test.modelName)
+				if test.message!=""{if message!=test.message{t.Fatalf("adapter error=%q want=%q",message,test.message)}}else{
+					parsed:=parseVideoTaskPayload(transformed,test.modelName);if message!=""||parsed.UpstreamTaskID!="upstream-job"||parsed.Status!="processing"{t.Fatalf("adapter create: %+v %s",parsed,message)}
+					if test.pollPath!=""{path=resolveAIProxyPath(channel,test.modelName,"/videos/"+parsed.UpstreamTaskID);req,err=http.NewRequest(http.MethodGet,resolveAIProxyURL(channel,test.modelName,path),nil);if err!=nil{t.Fatal(err)};service.SetModelChannelAuthHeader(req,channel);payload,status,err=doAIRequest(req,channel);if err!=nil||status!=200{t.Fatalf("adapter poll: status=%d err=%v",status,err)};parsed=parseVideoTaskPayload(transformVideoStatusPayload(payload,req,channel,test.modelName),test.modelName);if parsed.Status!="completed"||parsed.VideoURL!="https://media.invalid/video"{t.Fatalf("adapter poll: %+v",parsed)}}
+				}
+				if calls!=wantCalls||closed!=calls{t.Fatalf("requests/closed=%d/%d want=%d",calls,closed,wantCalls)};return
+			}
 			taskID := "client_video_task_" + test.name
-			request := httptest.NewRequest(http.MethodPost, test.endpoint, strings.NewReader(test.body))
+			requestBody:=map[string]any{};_ = json.Unmarshal([]byte(test.body),&requestBody);requestBody["model"]=published.ID;encoded,_:=json.Marshal(requestBody)
+			request := httptest.NewRequest(http.MethodPost, test.endpoint, strings.NewReader(string(encoded)))
 			request.Header.Set("Content-Type", "application/json")
 			request.Header.Set("X-Model-Channel-ID", channel.ID)
 			request.Header.Set(userModelChannelHeader, localID)
@@ -181,6 +186,35 @@ func TestModelProtocolChannelFlow(t *testing.T) {
 			}
 			if calls != wantCalls || closed != calls {
 				t.Fatalf("requests/closed=%d/%d, want=%d", calls, closed, wantCalls)
+			}
+		})
+	}
+	for _, test := range []struct {
+		name, modelName string
+		enabled bool
+	}{
+		{name: "unlisted model", modelName: "hidden-model",enabled:true},
+		{name: "unpublished draft", modelName: "future-model"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			channel := model.ModelChannel{ID: "blocked-channel", Protocol: "openai", BaseURL: "https://upstream.invalid", APIKey: "fixture-key", Models: []string{"future-model", "hidden-model"}, Enabled: true, Weight: 1}
+			settings := model.Settings{Private: model.PrivateSetting{Channels: []model.ModelChannel{channel},ModelAccess:model.ModelAccessSetting{Enabled:true,Models:[]model.PublishedModel{{ID:"future-model",UpstreamModel:"upstream",ChannelID:channel.ID,Kind:"text",APIMode:"chat",Enabled:test.enabled,Credits:2}}}}}
+			if _, err := repository.SaveSettings(settings, "fixture"); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			protocolMockHTTP(t, func(*http.Request) (*http.Response, error) {
+				calls++
+				return nil, nil
+			})
+			request := httptest.NewRequest(http.MethodPost, "/chat/completions", strings.NewReader(`{"model":"`+test.modelName+`","messages":[]}`))
+			request.Header.Set("Content-Type", "application/json")
+			request = request.WithContext(service.WithUser(request.Context(), model.PublicUser(user)))
+			writer := httptest.NewRecorder()
+			proxyAIRequest(writer, request, "/chat/completions")
+			var result response
+			if err := json.Unmarshal(writer.Body.Bytes(), &result); err != nil || result.Code != 1 || calls != 0 {
+				t.Fatalf("blocked model response=%s, upstream calls=%d, err=%v", writer.Body, calls, err)
 			}
 		})
 	}

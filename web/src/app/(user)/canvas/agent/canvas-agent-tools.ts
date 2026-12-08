@@ -165,7 +165,7 @@ export const CANVAS_AGENT_TOOLS: CanvasAgentToolDefinition[] = [
             title: STRING,
             sourceNodeIds: STRING_ARRAY,
             size: STRING,
-            seconds: { type: "integer", minimum: -1, maximum: 30, description: "本次视频任务的总时长（秒），不是每个内部镜头的时长。按 videoDuration 的合法范围或离散值填写已确认时长；仅省略时使用当前 videoSeconds 默认值，不得把默认值当成上限。-1 仅用于支持智能时长的模型。" },
+            seconds: { type: "integer", minimum: -1, maximum: 86400, description: "本次视频任务的总时长（秒），不是每个内部镜头的时长。实际须符合 videoDuration 的合法范围或离散值；86400 只是工具解析边界，不代表模型支持。仅省略时使用当前 videoSeconds 默认值。-1 仅用于支持智能时长的模型。" },
             generateAudio: { type: "boolean" },
         },
         ["prompt", "sourceNodeIds"],
@@ -294,7 +294,7 @@ export function normalizeCanvasAgentAction(name: unknown, args: unknown, id = na
         }
         case "generate_video": {
             const sourceNodeIds = optionalStringArray(input.sourceNodeIds, "sourceNodeIds");
-            const seconds = boundedInteger(input.seconds, -1, 30);
+            const seconds = boundedInteger(input.seconds, -1, 86400);
             if (input.model !== undefined) optionalString(input.model);
             if (input.generateAudio !== undefined && typeof input.generateAudio !== "boolean") throw new Error("generateAudio 必须是布尔值");
             normalized = {

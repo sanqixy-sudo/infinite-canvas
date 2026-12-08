@@ -2,6 +2,8 @@ package model
 
 import "encoding/json"
 
+func IsWorkflowChannelProtocol(protocol string) bool { return protocol=="runninghub"||protocol=="comfyui" }
+
 type SettingKey string
 
 const (
@@ -11,15 +13,32 @@ const (
 
 	StorageProviderTypeS3     = "s3"
 	StorageProviderTypeWebDAV = "webdav"
+	StorageProviderTypeLocal  = "local"
 )
 
 // ModelChannel 模型渠道配置。
+type ModelChannelKey struct {
+	ID string `json:"id"`
+	Name string `json:"name"`
+	APIKey string `json:"apiKey"`
+	Enabled bool `json:"enabled"`
+	HasAPIKey bool `json:"hasApiKey"`
+}
+
 type ModelChannel struct {
 	ID           string          `json:"id"`
 	Protocol     string          `json:"protocol"`
 	Name         string          `json:"name"`
 	BaseURL      string          `json:"baseUrl"`
 	APIKey       string          `json:"apiKey"`
+	HasAPIKey    bool            `json:"hasApiKey"`
+	Keys         []ModelChannelKey `json:"keys,omitempty"`
+	KeyStrategy  string `json:"keyStrategy,omitempty"`
+	Group        string `json:"group,omitempty"`
+	SelectedKeyID string `json:"-"`
+	KeySelected  bool `json:"-"`
+	MediaBaseURL string          `json:"mediaBaseUrl,omitempty"`
+	PublishedModel *PublishedModel `json:"-"`
 	Models       []string        `json:"models"`
 	Weight       int             `json:"weight"`
 	Timeout      int             `json:"timeout"`
@@ -77,18 +96,28 @@ type WorkflowEntry struct {
 }
 
 type WorkflowSummary struct {
-	Provider   string  `json:"provider"`
-	Kind       string  `json:"kind"`
-	WorkflowID string  `json:"workflowId"`
-	Title      string  `json:"title"`
-	Capability string  `json:"capability"`
-	Enabled    bool    `json:"enabled"`
+	Provider   string `json:"provider"`
+	Kind       string `json:"kind"`
+	WorkflowID string `json:"workflowId"`
+	Title      string `json:"title"`
+	Capability string `json:"capability"`
+	Enabled    bool   `json:"enabled"`
 }
 
 // ModelCost 模型算力点配置。
 type ModelCost struct {
 	Model   string  `json:"model"`
 	Credits float64 `json:"credits"`
+	BillingUnit string `json:"billingUnit,omitempty"`
+	Gateway *PublicGatewayModel `json:"gateway,omitempty"`
+	TokenMode string `json:"tokenMode,omitempty"`
+	ReserveInputTokens int64 `json:"reserveInputTokens"`
+	ReserveOutputTokens int64 `json:"reserveOutputTokens"`
+	ReserveCredits float64 `json:"reserveCredits,omitempty"`
+	ReserveTokens int64 `json:"reserveTokens,omitempty"`
+	WithoutVideoCreditsPerMillion float64 `json:"withoutVideoCreditsPerMillion,omitempty"`
+	WithVideoCreditsPerMillion float64 `json:"withVideoCreditsPerMillion,omitempty"`
+	Tiers []GatewayPriceTier `json:"tiers,omitempty"`
 }
 
 // PublicModelChannelSetting 公开模型渠道配置。
@@ -101,6 +130,7 @@ type PublicModelChannelSetting struct {
 	DefaultImageModel      string                   `json:"defaultImageModel"`
 	DefaultVideoModel      string                   `json:"defaultVideoModel"`
 	DefaultTextModel       string                   `json:"defaultTextModel"`
+	DefaultAudioModel      string                   `json:"defaultAudioModel"`
 	SystemPrompt           string                   `json:"systemPrompt"`
 	SystemPrompts          SystemPromptSetting      `json:"systemPrompts"`
 	AllowCustomChannel     *bool                    `json:"allowCustomChannel"`
@@ -116,6 +146,12 @@ type SystemPromptSetting struct {
 }
 
 type PublicModelChannelInfo struct {
+	ModelNames map[string]string `json:"modelNames,omitempty"`
+	ModelUpstreamModels map[string]string `json:"modelUpstreamModels,omitempty"`
+	ModelAPIModes map[string]string `json:"modelApiModes,omitempty"`
+	ModelRequestOptions map[string]ModelRequestOptions `json:"modelRequestOptions,omitempty"`
+	ModelAccessCapabilities map[string]ModelAccessCapabilities `json:"modelAccessCapabilities,omitempty"`
+	GatewayModels []PublicGatewayModel `json:"gatewayModels,omitempty"`
 	ParameterTranslationModels []string          `json:"parameterTranslationModels,omitempty"`
 	ID                         string            `json:"id"`
 	Protocol                   string            `json:"protocol"`
@@ -160,6 +196,8 @@ type PublicLinuxDoAuthSetting struct {
 
 // PrivateSetting 私有配置。
 type PrivateSetting struct {
+	ModelAccess ModelAccessSetting `json:"modelAccess"`
+	Gateway GatewaySettings `json:"gateway"`
 	Channels   []ModelChannel        `json:"channels"`
 	PromptSync PromptSyncSetting     `json:"promptSync"`
 	AILog      AILogSetting          `json:"aiLog"`

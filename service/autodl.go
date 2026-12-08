@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tigerowo/infinite-canvas/model"
+	"github.com/tigerowo/infinite-canvas/repository"
 )
 
 const autoDLAPIPath = "/api/v1/comfyui"
@@ -78,6 +79,53 @@ func AutoDLTaskPath(id string, poll bool) string {
 		prefix += "result/"
 	}
 	return prefix + url.PathEscape(strings.TrimSpace(id))
+}
+
+func CurrentUserAutoDLWorkflows(ctx context.Context, channelID, workflowID string) (any, error) {
+	user, ok := UserFromContext(ctx)
+	if !ok || strings.TrimSpace(user.ID) == "" {
+		return nil, errors.New("请先登录")
+	}
+	if !UserCanUseRemoteModelChannel(user) {
+		return nil, errors.New("当前账号未开放云端渠道")
+	}
+	settings, err := repository.GetSettings()
+	if err != nil {
+		return nil, err
+	}
+	channel, allowed, err := selectAutoDLMetadataChannel(settings, channelID, workflowID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(workflowID) != "" {
+		workflow,err:=AutoDLWorkflowDetail(channel.BaseURL,allowed[0].UpstreamModel)
+		workflow.UUID=allowed[0].ID
+		return workflow,err
+	}
+	if len(allowed) == 0 {
+		return []AutoDLWorkflow{}, nil
+	}
+	workflows, err := AutoDLWorkflows(channel.BaseURL)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]AutoDLWorkflow, 0, len(workflows))
+	for _,published:=range allowed{for _,workflow:=range workflows{if workflow.UUID==published.UpstreamModel{workflow.UUID=published.ID;result=append(result,workflow);break}}}
+	return result, nil
+}
+
+func selectAutoDLMetadataChannel(settings model.Settings, channelID, workflowID string) (model.ModelChannel, []model.PublishedModel, error) {
+	for _, channel := range settings.Private.Channels {
+		if channel.ID != strings.TrimSpace(channelID) || !channel.Enabled || !IsAutoDLChannel(channel) {
+			continue
+		}
+		allowed:=[]model.PublishedModel{};for _,m:=range settings.Private.ModelAccess.Models{if m.Enabled&&m.ChannelID==channel.ID&&(workflowID==""||m.ID==workflowID){allowed=append(allowed,m)}}
+		if workflowID != "" && len(allowed)==0 {
+			return model.ModelChannel{}, nil, errors.New("模型未开放")
+		}
+		return channel, allowed, nil
+	}
+	return model.ModelChannel{}, nil, errors.New("AutoDL 平台渠道不存在或已停用")
 }
 
 func AutoDLWorkflows(baseURL string) ([]AutoDLWorkflow, error) {

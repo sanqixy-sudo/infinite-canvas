@@ -16,10 +16,11 @@ import { createCanvasImageTask, requestEdit, requestGeneration, requestImageQues
 import { saveImageGenerationLogs } from "@/services/api/generation-logs";
 import { deleteUserWorkflow, draftUserWorkflow, fetchUserConfig, fetchUserWorkflows, saveUserWorkflow, type CreativeWorkflowRecord } from "@/services/api/user-config";
 import { deleteStoredImages, imageToDataUrl, uploadImage } from "@/services/image-storage";
-import { channelProtocolForConfig, defaultConfig, localChannelForActiveModel, normalizeLocalChannels, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
+import { defaultConfig, localChannelForActiveModel, normalizeLocalChannels, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
 import type { ReferenceImage } from "@/types/image";
+import { loadWorkflowCatalogue, workflowListCacheKey, workflowSeriesCacheKey } from "./workflow-cache";
 
 type WorkflowVariableType = "text" | "textarea" | "number" | "select" | "boolean";
 type WorkflowMode = "single_image" | "multi_image_series";
@@ -181,8 +182,6 @@ type ImageHistoryLog = {
 
 type GenerationCategory = { id: string; name: string; createdAt: number };
 
-const WORKFLOW_STORE_KEY = "infinite-canvas:creative-workflows";
-const SERIES_DRAFT_STORE_PREFIX = "infinite-canvas:series-drafts:";
 const CATEGORY_STORE_KEY = "infinite-canvas:image_generation_categories";
 const workflowStore = localforage.createInstance({ name: "infinite-canvas", storeName: "creative_workflows" });
 const imageLogStore = localforage.createInstance({ name: "infinite-canvas", storeName: "image_generation_logs" });
@@ -223,6 +222,19 @@ export function CreativeWorkflowWorkspace({
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const token = useUserStore((state) => state.token);
     const isUserReady = useUserStore((state) => state.isReady);
+    const userId = useUserStore((state) => state.user?.id || "");
+    const sessionVersion = useUserStore((state) => state.sessionVersion);
+    const scope = `${userId}:${sessionVersion}:${token}`;
+    const [renderScope, setRenderScope] = useState(scope);
+    const mounted = useRef(false), activeScope = useRef(scope), refreshSequence = useRef(0), runnerEpoch = useRef(0);
+    activeScope.current = scope;
+    const current = () => {
+        const state = useUserStore.getState();
+        return mounted.current && activeScope.current === scope && Boolean(token && userId) && state.isReady && !state.authError && state.user?.role !== "guest" && state.token === token && state.user?.id === userId && state.sessionVersion === sessionVersion;
+    };
+    const assertCurrent = () => { if (!current()) throw new Error("登录状态已变化，请重新打开工作流"); };
+    const workflowStoreKey = workflowListCacheKey(userId);
+    const deleteConfirmation = useRef<ReturnType<typeof modal.confirm> | null>(null);
     const [workflows, setWorkflows] = useState<CreativeWorkflow[]>([]);
     const [editingWorkflow, setEditingWorkflow] = useState<CreativeWorkflow | null>(null);
     const [runningWorkflow, setRunningWorkflow] = useState<CreativeWorkflow | null>(null);
@@ -270,10 +282,18 @@ export function CreativeWorkflowWorkspace({
     const agentChannelId = agentTextChannelId || effectiveConfig.textChannelId;
     const agentModelInfo = useMemo(() => describeModelSelection(effectiveConfig, agentModel, agentChannelId), [agentChannelId, agentModel, effectiveConfig]);
 
+    useEffect(() => { mounted.current = true; return () => { mounted.current = false; deleteConfirmation.current?.destroy(); }; }, []);
     useEffect(() => {
-        if (!isUserReady) return;
-        void refreshWorkflows();
-    }, [isUserReady, token]);
+        deleteConfirmation.current?.destroy(); deleteConfirmation.current = null;
+        refreshSequence.current++; runnerEpoch.current++;
+        workflowSyncEnabledRef.current = false; seriesDraftsLoadedRef.current = false;
+        setWorkflows([]); setEditingWorkflow(null); setRunningWorkflow(null); setInputValues({}); setWorkflowReferences([]);
+        setWorkflowAssetPickerOpen(false); setRunResults([]); setWorkflowTasks([]); setSeriesDrafts([]); setSeriesDraftLoading(false); setSeriesBatchAppend("");
+        setQuery(""); setWorkflowCategory("all"); setAgentOpen(false); setAgentPrompt(""); setAgentScope("private");
+        setAgentTextModel(""); setAgentTextChannelId(""); setAgentLoading(false); setAgentDraft(null); setAgentWarnings([]); setAgentReferences([]); setAgentAssetPickerOpen(false);
+        setRenderScope(scope);
+        if (isUserReady && current()) void refreshWorkflows();
+    }, [isUserReady, scope]);
 
     useEffect(() => {
         if (!agentTextModel && effectiveConfig.textModel) setAgentTextModel(effectiveConfig.textModel);
@@ -287,72 +307,71 @@ export function CreativeWorkflowWorkspace({
     }, [runningTaskCount]);
 
     useEffect(() => {
-        if (!runningWorkflow || runningWorkflow.mode !== "multi_image_series" || !seriesDraftsLoadedRef.current) return;
-        void workflowStore.setItem(seriesDraftStorageKey(runningWorkflow.id), seriesDrafts);
-    }, [runningWorkflow?.id, runningWorkflow?.mode, seriesDrafts]);
+        if (!current() || renderScope !== scope || !runningWorkflow || runningWorkflow.mode !== "multi_image_series" || !seriesDraftsLoadedRef.current) return;
+        void workflowStore.setItem(workflowSeriesCacheKey(userId, runningWorkflow.id), seriesDrafts).catch(() => { if (current()) message.error("多图草稿保存失败，请保持页面打开并重试"); });
+    }, [runningWorkflow?.id, runningWorkflow?.mode, seriesDrafts, scope, renderScope]);
 
     const refreshWorkflows = async () => {
-        if (token) {
-            try {
+        if (!current()) return;
+        const sequence = ++refreshSequence.current;
+        const latest = () => current() && sequence === refreshSequence.current;
+        try {
+            const result = await loadWorkflowCatalogue(workflowStore, userId, async () => {
                 const config = await fetchUserConfig(token);
+                if (!latest()) throw new Error("登录状态已变化");
                 workflowSyncEnabledRef.current = config.syncCapabilities?.workflows === true;
                 if (!workflowSyncEnabledRef.current) throw new Error("workflow sync unavailable");
                 const remote = await fetchUserWorkflows<CreativeWorkflow>(token);
-                const workflows = remote.map(recordToWorkflow).sort((a, b) => b.updatedAt - a.updatedAt);
-                if (workflows.length) {
-                    setWorkflows(workflows);
-                    await workflowStore.setItem(WORKFLOW_STORE_KEY, workflows);
-                    return;
-                }
-                const local = await workflowStore.getItem<CreativeWorkflow[]>(WORKFLOW_STORE_KEY);
-                const seed = local?.length ? local.map(normalizeWorkflow) : createStarterWorkflows(effectiveConfig);
-                const saved = await Promise.all(seed.map((workflow) => saveUserWorkflow(token, workflowToRecord(normalizeWorkflow(workflow)))));
-                setWorkflows(saved.map(recordToWorkflow).sort((a, b) => b.updatedAt - a.updatedAt));
-                return;
-            } catch {
-                // Use local workflows when account sync is unavailable.
-            }
-        }
-        const stored = await workflowStore.getItem<CreativeWorkflow[]>(WORKFLOW_STORE_KEY);
-        if (stored?.length) {
-            setWorkflows(stored.map(normalizeWorkflow).sort((a, b) => b.updatedAt - a.updatedAt));
-            return;
-        }
-        const seed = createStarterWorkflows(effectiveConfig);
-        setWorkflows(seed);
-        await workflowStore.setItem(WORKFLOW_STORE_KEY, seed);
+                return remote.map(recordToWorkflow);
+            }, latest);
+            if (!result || !latest()) return;
+            setWorkflows(result.items.map(normalizeWorkflow).sort((a, b) => b.updatedAt - a.updatedAt));
+            if (result.cached) message.warning("工作流暂未同步，当前仅显示此账号的本机缓存");
+            if (result.cacheFailed) message.warning("账号工作流已读取，但本机缓存保存失败");
+        } catch { if (latest()) message.error("工作流缓存读取失败，请检查网络后重新打开"); }
     };
 
     const saveWorkflows = async (items: CreativeWorkflow[]) => {
+        assertCurrent();
+        refreshSequence.current++;
         const sorted = [...items].sort((a, b) => b.updatedAt - a.updatedAt);
         setWorkflows(sorted);
-        await workflowStore.setItem(WORKFLOW_STORE_KEY, sorted);
+        await workflowStore.setItem(workflowStoreKey, sorted);
+        assertCurrent();
     };
 
     const openRunner = (workflow: CreativeWorkflow) => {
+        if (!current()) return;
+        const epoch = ++runnerEpoch.current;
         seriesDraftsLoadedRef.current = false;
         setRunningWorkflow(workflow);
         setInputValues(createDefaultInputValues(workflow));
         setWorkflowReferences([]);
         setSeriesDrafts([]);
+        setSeriesDraftLoading(false);
         if (workflow.mode === "multi_image_series") {
-            void workflowStore.getItem<SeriesPromptDraft[]>(seriesDraftStorageKey(workflow.id)).then((drafts) => {
+            void workflowStore.getItem<SeriesPromptDraft[]>(workflowSeriesCacheKey(userId, workflow.id)).then((drafts) => {
+                if (!current() || runnerEpoch.current !== epoch) return;
                 setSeriesDrafts((drafts || []).map(normalizeSeriesDraft));
                 seriesDraftsLoadedRef.current = true;
-            });
+            }).catch(() => { if (current() && runnerEpoch.current === epoch) message.error("多图草稿读取失败，请重新打开工作流"); });
         } else {
             seriesDraftsLoadedRef.current = true;
         }
     };
 
     const closeRunner = () => {
+        runnerEpoch.current++;
         setRunningWorkflow(null);
         setSeriesDrafts([]);
+        setSeriesDraftLoading(false);
         setSeriesBatchAppend("");
         seriesDraftsLoadedRef.current = false;
     };
 
     const addWorkflowReferences = async (files?: FileList | null) => {
+        if (!current()) return;
+        const epoch = runnerEpoch.current;
         const imageFiles = Array.from(files || []).filter((file) => file.type.startsWith("image/"));
         const next = await Promise.all(
             imageFiles.map(async (file) => {
@@ -360,22 +379,24 @@ export function CreativeWorkflowWorkspace({
                 return { id: nanoid(), name: file.name, type: image.mimeType, dataUrl: image.url, storageKey: image.storageKey, source: "upload" as const, temporary: true };
             }),
         );
-        setWorkflowReferences((value) => [...value, ...next]);
+        if (current() && epoch === runnerEpoch.current) setWorkflowReferences((value) => [...value, ...next]);
     };
 
     const removeWorkflowReference = async (id: string) => {
+        if (!current()) return;
         const reference = workflowReferences.find((item) => item.id === id);
         setWorkflowReferences((value) => value.filter((item) => item.id !== id));
         if (reference?.storageKey && isDisposableReferenceFile(reference) && !referenceUsedByWorkflowTask(reference, workflowTasks)) {
             try {
                 await deleteStoredImages([reference.storageKey]);
             } catch (error) {
-                message.error(error instanceof Error ? error.message : "参考图文件删除失败");
+                if (current()) message.error(error instanceof Error ? error.message : "参考图文件删除失败");
             }
         }
     };
 
     const addAgentReferences = async (files?: FileList | null) => {
+        if (!current()) return;
         const imageFiles = Array.from(files || []).filter((file) => file.type.startsWith("image/"));
         const next = await Promise.all(
             imageFiles.map(async (file) => {
@@ -383,28 +404,31 @@ export function CreativeWorkflowWorkspace({
                 return { id: nanoid(), name: file.name, type: image.mimeType, dataUrl: image.url, storageKey: image.storageKey, source: "upload" as const, temporary: true };
             }),
         );
-        setAgentReferences((value) => [...value, ...next]);
+        if (current()) setAgentReferences((value) => [...value, ...next]);
     };
 
     const removeAgentReference = async (id: string) => {
+        if (!current()) return;
         const reference = agentReferences.find((item) => item.id === id);
         setAgentReferences((value) => value.filter((item) => item.id !== id));
         if (reference?.storageKey && isDisposableReferenceFile(reference)) {
             try {
                 await deleteStoredImages([reference.storageKey]);
             } catch (error) {
-                message.error(error instanceof Error ? error.message : "参考图文件删除失败");
+                if (current()) message.error(error instanceof Error ? error.message : "参考图文件删除失败");
             }
         }
     };
 
     const cleanupAgentReferences = async () => {
+        if (!current()) return;
         const keys = agentReferences.filter(isDisposableReferenceFile).map((item) => item.storageKey).filter((key): key is string => Boolean(key));
         setAgentReferences([]);
-        if (keys.length) await deleteStoredImages(keys).catch((error) => message.error(error instanceof Error ? error.message : "参考图文件删除失败"));
+        if (keys.length) await deleteStoredImages(keys).catch((error) => { if (current()) message.error(error instanceof Error ? error.message : "参考图文件删除失败"); });
     };
 
     const insertWorkflowAsset = (payload: InsertAssetPayload) => {
+        if (!current()) return;
         if (payload.kind === "text") {
             const text = payload.content.trim();
             if (text) setInputValues((value) => ({ ...value, [runningWorkflow?.variables[0]?.key || "asset_text"]: text }));
@@ -432,6 +456,7 @@ export function CreativeWorkflowWorkspace({
     };
 
     const insertAgentAsset = (payload: InsertAssetPayload) => {
+        if (!current()) return;
         if (payload.kind === "text") {
             const text = payload.content.trim();
             if (text) setAgentPrompt((value) => (value.trim() ? `${value.trim()}\n\n${text}` : text));
@@ -459,6 +484,7 @@ export function CreativeWorkflowWorkspace({
     };
 
     const saveWorkflow = async (workflow: CreativeWorkflow) => {
+        if (!current()) return;
         if (!workflow.name.trim()) {
             message.error("请输入工作流名称");
             return;
@@ -472,16 +498,21 @@ export function CreativeWorkflowWorkspace({
         try {
             if (token && workflowSyncEnabledRef.current) {
                 normalized = recordToWorkflow(await saveUserWorkflow(token, workflowToRecord(normalized)));
+                if (!current()) return;
                 await refreshWorkflows();
             } else {
                 await saveWorkflows([normalized, ...workflows.filter((item) => item.id !== normalized.id)]);
             }
         } catch (error) {
+            if (!current()) return;
             await saveWorkflows([normalized, ...workflows.filter((item) => item.id !== normalized.id)]);
+            if (!current()) return;
             message.warning(error instanceof Error && error.message === "接口不存在" ? "工作流同步接口不可用，已先保存到本地。请重启后端后再同步到账号。" : "远端保存失败，已先保存到本地");
         }
+        if (!current()) return;
         if (agentDraft?.id === workflow.id) {
             await cleanupAgentReferences();
+            if (!current()) return;
             setAgentDraft(null);
         }
         setEditingWorkflow(null);
@@ -489,46 +520,56 @@ export function CreativeWorkflowWorkspace({
     };
 
     const duplicateWorkflow = async (workflow: CreativeWorkflow) => {
+        if (!current()) return;
         const now = Date.now();
         const copy = normalizeWorkflow({ ...workflow, id: nanoid(), ownerUserId: undefined, editable: true, scope: "private", name: `${workflow.name} 副本`, createdAt: now, updatedAt: now, lastRunAt: undefined });
         try {
             if (token && workflowSyncEnabledRef.current) {
                 await saveUserWorkflow(token, workflowToRecord(copy));
+                if (!current()) return;
                 await refreshWorkflows();
             } else {
                 await saveWorkflows([copy, ...workflows]);
             }
         } catch (error) {
+            if (!current()) return;
             await saveWorkflows([copy, ...workflows]);
+            if (!current()) return;
             message.warning(error instanceof Error && error.message === "接口不存在" ? "工作流同步接口不可用，副本已先保存到本地。请重启后端。" : "远端复制失败，副本已先保存到本地");
         }
     };
 
     const deleteWorkflow = (workflow: CreativeWorkflow) => {
-        modal.confirm({
+        if (!current()) return;
+        deleteConfirmation.current = modal.confirm({
             title: "删除工作流",
             content: `确定删除「${workflow.name}」吗？本地模板会被移除，已生成的图片历史不受影响。`,
             okText: "删除",
             cancelText: "取消",
             okButtonProps: { danger: true },
             onOk: async () => {
+                if (!current()) return;
                 try {
                     if (token && workflowSyncEnabledRef.current) {
                         await deleteUserWorkflow(token, workflow.id);
+                        if (!current()) return;
                         await refreshWorkflows();
                     } else {
                         await saveWorkflows(workflows.filter((item) => item.id !== workflow.id));
                     }
                 } catch (error) {
+                    if (!current()) return;
                     await saveWorkflows(workflows.filter((item) => item.id !== workflow.id));
+                    if (!current()) return;
                     message.warning(error instanceof Error && error.message === "接口不存在" ? "工作流同步接口不可用，已先从本地移除。请重启后端。" : "远端删除失败，已先从本地移除");
                 }
-                if (runningWorkflow?.id === workflow.id) setRunningWorkflow(null);
+                if (current() && runningWorkflow?.id === workflow.id) closeRunner();
             },
         });
     };
 
     const runWorkflowAgent = async () => {
+        if (!current()) return;
         const text = agentPrompt.trim();
         if (!text) {
             message.error("请输入工作流需求");
@@ -547,36 +588,34 @@ export function CreativeWorkflowWorkspace({
                 openConfigDialog(true);
                 return;
             }
-            const localChannel = effectiveConfig.channelMode === "local" ? localChannelForActiveModel(textConfig) : null;
             const referenceDataUrls = await Promise.all(agentReferences.map((image) => imageToDataUrl(image)));
+            if (!current()) return;
             const result = await draftUserWorkflow<Partial<CreativeWorkflow>>(token, {
                 prompt: text,
                 scope: agentScope,
                 model: textModel,
                 channelId: textChannelId,
-                channelMode: effectiveConfig.channelMode,
-                protocol: channelProtocolForConfig(textConfig),
-                baseUrl: localChannel?.baseUrl,
-                apiKey: localChannel?.apiKey,
+                channelMode: "remote",
                 references: referenceDataUrls.filter(Boolean),
             });
+            if (!current()) return;
             setAgentDraft(normalizeAgentDraft(result.draft, effectiveConfig, agentScope));
             setAgentWarnings(result.warnings || []);
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "工作流 Agent 生成失败");
+            if (current()) message.error(error instanceof Error ? error.message : "工作流 Agent 生成失败");
         } finally {
-            setAgentLoading(false);
+            if (current()) setAgentLoading(false);
         }
     };
 
     const applyAgentDraft = () => {
-        if (!agentDraft) return;
+        if (!current() || !agentDraft) return;
         setEditingWorkflow(agentDraft);
         setAgentOpen(false);
     };
 
     const runWorkflow = async () => {
-        if (!runningWorkflow) return;
+        if (!current() || !runningWorkflow) return;
         const missing = runningWorkflow.variables.find((item) => item.required && !String(inputValues[item.key] || "").trim());
         if (missing) {
             message.error(`请填写 ${missing.label}`);
@@ -590,7 +629,9 @@ export function CreativeWorkflowWorkspace({
     };
 
     const generateSeriesPromptDrafts = async () => {
-        if (!runningWorkflow) return;
+        if (!current() || !runningWorkflow) return;
+        if (!seriesDraftsLoadedRef.current) { message.warning("多图草稿尚未读取完成，请重新打开后重试"); return; }
+        const epoch = runnerEpoch.current;
         const promptModel = runningWorkflow.seriesConfig.promptModel || effectiveConfig.textModel || effectiveConfig.model;
         const promptChannelId = runningWorkflow.seriesConfig.promptChannelId || effectiveConfig.textChannelId;
         const textConfig = { ...effectiveConfig, model: promptModel, textModel: promptModel, textChannelId: promptChannelId, activeChannelId: promptChannelId, systemPrompt: effectiveConfig.systemPrompts.workflow || effectiveConfig.systemPrompt };
@@ -603,26 +644,30 @@ export function CreativeWorkflowWorkspace({
         try {
             const count = Math.max(1, Math.min(20, Number(runningWorkflow.seriesConfig.targetCount) || Number(runningWorkflow.config.count) || 4));
             const answer = await requestImageQuestion(textConfig, [{ role: "user", content: buildSeriesPromptDraftRequest(runningWorkflow, renderedPrompt, count, inputValues) }], () => {});
+            if (!current() || epoch !== runnerEpoch.current) return;
             const drafts = parseSeriesPromptDrafts(answer, count, renderedPrompt);
             setSeriesDrafts(drafts);
             message.success("多图提示词已生成，请审核后生成图片");
             if (runningWorkflow.seriesConfig.reviewRequired === false) {
                 window.setTimeout(() => {
+                    if (!current() || epoch !== runnerEpoch.current) return;
                     drafts.forEach((draft, index) => void runSeriesDraft(draft, index));
                 }, 0);
             }
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "多图提示词生成失败");
+            if (current() && epoch === runnerEpoch.current) message.error(error instanceof Error ? error.message : "多图提示词生成失败");
         } finally {
-            setSeriesDraftLoading(false);
+            if (current() && epoch === runnerEpoch.current) setSeriesDraftLoading(false);
         }
     };
 
-    const updateSeriesDraft = (id: string, patch: Partial<SeriesPromptDraft>) => {
+    const updateSeriesDraft = (id: string, patch: Partial<SeriesPromptDraft>, epoch = runnerEpoch.current) => {
+        if (!current() || epoch !== runnerEpoch.current) return;
         setSeriesDrafts((value) => value.map((item) => (item.id === id ? { ...item, ...patch } : item)));
     };
 
     const moveSeriesDraft = (id: string, direction: -1 | 1) => {
+        if (!current()) return;
         setSeriesDrafts((value) => {
             const index = value.findIndex((item) => item.id === id);
             const target = index + direction;
@@ -634,10 +679,12 @@ export function CreativeWorkflowWorkspace({
     };
 
     const deleteSeriesDraft = (id: string) => {
+        if (!current()) return;
         setSeriesDrafts((value) => value.filter((item) => item.id !== id));
     };
 
     const applySeriesBatchAppend = () => {
+        if (!current()) return;
         const text = seriesBatchAppend.trim();
         if (!text) {
             message.warning("请输入要追加的批量要求");
@@ -648,13 +695,14 @@ export function CreativeWorkflowWorkspace({
     };
 
     const runSeriesDraft = (draft: SeriesPromptDraft, index: number) => {
-        if (!runningWorkflow || draft.status === "running" || !draft.prompt.trim()) return Promise.resolve();
+        if (!current() || !runningWorkflow || draft.status === "running" || !draft.prompt.trim()) return Promise.resolve();
         updateSeriesDraft(draft.id, { status: "running", error: undefined });
         return startWorkflowImageTask(runningWorkflow, draft.prompt.trim(), { ...inputValues }, [...workflowReferences], 1, draft.id, draft.title || `第 ${index + 1} 张`, index + 1);
     };
 
     const runAllSeriesDrafts = async () => {
-        if (!runningWorkflow) return;
+        if (!current() || !runningWorkflow) return;
+        const epoch = runnerEpoch.current;
         const drafts = activeSeriesDrafts.filter((item) => item.prompt.trim() && item.status !== "running");
         if (!drafts.length) {
             message.warning("没有可生成的提示词");
@@ -662,12 +710,15 @@ export function CreativeWorkflowWorkspace({
         }
         const concurrency = Math.max(1, Math.min(6, Number(runningWorkflow.seriesConfig.concurrency) || 3));
         for (let index = 0; index < drafts.length; index += concurrency) {
+            if (!current() || epoch !== runnerEpoch.current) return;
             const batch = drafts.slice(index, index + concurrency);
             await Promise.all(batch.map((draft) => runSeriesDraft(draft, Math.max(0, seriesDrafts.findIndex((item) => item.id === draft.id)))));
         }
     };
 
     const startWorkflowImageTask = (workflow: CreativeWorkflow, promptSnapshot: string, inputSnapshot: Record<string, string>, referencesSnapshot: ReferenceImage[], countOverride?: number, seriesDraftId?: string, seriesTitle?: string, seriesIndex?: number) => {
+        if (!current()) return;
+        const epoch = runnerEpoch.current;
         const runtime = resolveWorkflowRuntime(workflow, effectiveConfig);
         const model = runtime.model;
         const runConfig = buildRunConfig(effectiveConfig, workflow.config, runtime);
@@ -717,13 +768,15 @@ export function CreativeWorkflowWorkspace({
         ]);
         message.success(seriesTitle ? `${seriesTitle} 已开始生成` : "工作流任务已开始");
         if (runConfig.channelMode === "remote" || (runConfig.channelMode === "local" && token)) {
-            return createWorkflowImageTasks({ taskId, workflow, prompt: promptSnapshot, inputSnapshot, references: referencesSnapshot, runConfig, taskConfig, model, count, startedAt, seriesDraftId, seriesTitle, seriesIndex });
+            return createWorkflowImageTasks({ taskId, workflow, prompt: promptSnapshot, inputSnapshot, references: referencesSnapshot, runConfig, taskConfig, model, count, startedAt, seriesDraftId, seriesTitle, seriesIndex, epoch }).catch((error) => { if (current()) message.error(error instanceof Error ? error.message : "工作流任务创建失败"); });
         }
-        return executeWorkflowTask({ taskId, workflow, prompt: promptSnapshot, inputSnapshot, references: referencesSnapshot, runConfig, taskConfig, model, count, startedAt, performanceStartedAt, seriesDraftId, seriesTitle, seriesIndex });
+        return executeWorkflowTask({ taskId, workflow, prompt: promptSnapshot, inputSnapshot, references: referencesSnapshot, runConfig, taskConfig, model, count, startedAt, performanceStartedAt, seriesDraftId, seriesTitle, seriesIndex, epoch });
     };
 
     const saveWorkflowTaskLog = async (log: ImageHistoryLog) => {
+        assertCurrent();
         await imageLogStore.setItem(log.id, serializeHistoryLog(log));
+        assertCurrent();
         if (token) await saveImageGenerationLogs(token, [serializeHistoryLog(log)]).catch(() => undefined);
     };
 
@@ -741,6 +794,7 @@ export function CreativeWorkflowWorkspace({
         seriesDraftId,
         seriesTitle,
         seriesIndex,
+        epoch,
     }: {
         taskId: string;
         workflow: CreativeWorkflow;
@@ -755,8 +809,10 @@ export function CreativeWorkflowWorkspace({
         seriesDraftId?: string;
         seriesTitle?: string;
         seriesIndex?: number;
+        epoch: number;
     }) => {
-        const category = await ensureWorkflowCategory(workflow.name);
+        const category = await ensureWorkflowCategory(workflow.name, assertCurrent);
+        assertCurrent();
         const taskLogs = Array.from({ length: count }, (_, index) => {
             const id = nanoid();
             const clientTaskId = `client_workflow_image_task_${taskId}_${index}`;
@@ -780,20 +836,24 @@ export function CreativeWorkflowWorkspace({
         const settled = await Promise.allSettled(
             taskLogs.map(async (log, index) => {
                 try {
+                    assertCurrent();
                     const task = await createCanvasImageTask({ ...runConfig, seedIndex: index, seedCount: count, count: "1" }, prompt, references, { source: "workflow", sourceId: log.id, clientTaskId: log.task?.id || `${taskId}:${index}` });
+                    assertCurrent();
                     await saveWorkflowTaskLog({ ...log, task, lastPolledAt: Date.now() });
                 } catch (error) {
+                    if (!current()) throw error;
                     const messageText = error instanceof Error ? error.message : "工作流图片任务创建失败";
                     await saveWorkflowTaskLog({ ...log, status: "失败", durationMs: Date.now() - startedAt, failCount: 1, errors: [messageText], lastPolledAt: Date.now() });
                     throw error;
                 }
             }),
         );
+        if (!current()) return;
         onGenerationLogSaved?.();
         const createdCount = settled.filter((item) => item.status === "fulfilled").length;
         if (!createdCount) {
             const messageText = "工作流图片任务创建失败";
-            if (seriesDraftId) updateSeriesDraft(seriesDraftId, { status: "failed", error: messageText });
+            if (seriesDraftId) updateSeriesDraft(seriesDraftId, { status: "failed", error: messageText }, epoch);
             setWorkflowTasks((value) => value.map((task) => (task.id === taskId ? { ...task, status: "failed", endedAt: Date.now(), durationMs: Date.now() - startedAt, error: messageText } : task)));
             onWorkflowTaskFailure?.({ taskId, error: messageText, durationMs: Date.now() - startedAt, endedAt: Date.now() });
             message.error(messageText);
@@ -817,6 +877,7 @@ export function CreativeWorkflowWorkspace({
         seriesDraftId,
         seriesTitle,
         seriesIndex,
+        epoch,
     }: {
         taskId: string;
         workflow: CreativeWorkflow;
@@ -832,9 +893,12 @@ export function CreativeWorkflowWorkspace({
         seriesDraftId?: string;
         seriesTitle?: string;
         seriesIndex?: number;
+        epoch: number;
     }) => {
         try {
+            assertCurrent();
             const images = await Promise.all(Array.from({ length: count }, () => (references.length ? requestEdit({ ...runConfig, count: "1" }, prompt, references) : requestGeneration({ ...runConfig, count: "1" }, prompt))));
+            assertCurrent();
             const flattened = images.flat();
             if (!flattened.length) throw new Error("接口没有返回图片");
             const durationMs = performance.now() - performanceStartedAt;
@@ -854,7 +918,9 @@ export function CreativeWorkflowWorkspace({
                     };
                 }),
             );
-            const category = await ensureWorkflowCategory(workflow.name);
+            assertCurrent();
+            const category = await ensureWorkflowCategory(workflow.name, assertCurrent);
+            assertCurrent();
             const log = buildImageHistoryLog({
                 workflow,
                 prompt,
@@ -869,11 +935,13 @@ export function CreativeWorkflowWorkspace({
                 seriesIndex,
             });
             await imageLogStore.setItem(log.id, serializeHistoryLog(log));
+            assertCurrent();
             onGenerationLogSaved?.();
             const finishedAt = Date.now();
             setWorkflows((value) => {
+                if (!current()) return value;
                 const next = value.map((item) => (item.id === workflow.id ? { ...item, lastRunAt: finishedAt, updatedAt: finishedAt } : item)).sort((a, b) => b.updatedAt - a.updatedAt);
-                void workflowStore.setItem(WORKFLOW_STORE_KEY, next);
+                if (current()) void workflowStore.setItem(workflowStoreKey, next).catch(() => undefined);
                 return next;
             });
             if (token && workflowSyncEnabledRef.current && workflow.editable !== false) void saveUserWorkflow(token, workflowToRecord({ ...workflow, lastRunAt: finishedAt, updatedAt: finishedAt })).catch(() => {});
@@ -893,7 +961,7 @@ export function CreativeWorkflowWorkspace({
                 createdAt: finishedAt,
             }));
             if (seriesDraftId) {
-                updateSeriesDraft(seriesDraftId, { status: "success", resultIds: nextResults.map((image) => image.id) });
+                updateSeriesDraft(seriesDraftId, { status: "success", resultIds: nextResults.map((image) => image.id) }, epoch);
             }
             setWorkflowTasks((value) =>
                 value.map((task) =>
@@ -912,10 +980,11 @@ export function CreativeWorkflowWorkspace({
             onWorkflowTaskSuccess?.({ taskId, images: nextResults, durationMs, endedAt: finishedAt });
             message.success("工作流运行完成，结果已写入生图历史");
         } catch (error) {
+            if (!current()) return;
             const finishedAt = Date.now();
             const messageText = error instanceof Error ? error.message : "工作流运行失败";
             if (seriesDraftId) {
-                updateSeriesDraft(seriesDraftId, { status: "failed", error: messageText });
+                updateSeriesDraft(seriesDraftId, { status: "failed", error: messageText }, epoch);
             }
             setWorkflowTasks((value) =>
                 value.map((task) =>
@@ -935,6 +1004,7 @@ export function CreativeWorkflowWorkspace({
         }
     };
 
+    if (!isUserReady || !current() || renderScope !== scope) return <div className="p-6 text-sm text-muted-foreground">正在读取当前账号的工作流…</div>;
     return (
         <main className={`${embedded ? "h-full" : "h-full overflow-y-auto bg-stone-50 p-4 dark:bg-stone-950"} text-stone-950 dark:text-stone-50`}>
             <div className={`${embedded ? "h-full overflow-y-auto p-4" : "mx-auto max-w-7xl"} flex flex-col gap-4`}>
@@ -1037,6 +1107,7 @@ export function CreativeWorkflowWorkspace({
             </div>
 
             <WorkflowEditorModal
+                isNew={!workflows.some((item) => item.id === editingWorkflow?.id)}
                 open={Boolean(editingWorkflow)}
                 workflow={editingWorkflow}
                 modelConfig={effectiveConfig}
@@ -1118,7 +1189,7 @@ export function CreativeWorkflowWorkspace({
                                 className="hidden"
                                 onChange={(event) => {
                                     const input = event.currentTarget;
-                                    void addAgentReferences(input.files).finally(() => {
+                                    void addAgentReferences(input.files).catch((error) => { if (current()) message.error(error instanceof Error ? error.message : "参考图上传失败"); }).finally(() => {
                                         input.value = "";
                                     });
                                 }}
@@ -1211,7 +1282,7 @@ export function CreativeWorkflowWorkspace({
                                     className="hidden"
                                     onChange={(event) => {
                                         const input = event.currentTarget;
-                                        void addWorkflowReferences(input.files).finally(() => {
+                                        void addWorkflowReferences(input.files).catch((error) => { if (current()) message.error(error instanceof Error ? error.message : "参考图上传失败"); }).finally(() => {
                                             input.value = "";
                                         });
                                     }}
@@ -1477,6 +1548,7 @@ function SeriesPromptDraftCard({
 }
 
 function WorkflowEditorModal({
+    isNew,
     open,
     workflow,
     modelConfig,
@@ -1485,6 +1557,7 @@ function WorkflowEditorModal({
     onCancel,
     onSave,
 }: {
+    isNew: boolean;
     open: boolean;
     workflow: CreativeWorkflow | null;
     modelConfig: AiConfig;
@@ -1501,7 +1574,7 @@ function WorkflowEditorModal({
     const removeVariable = (id: string) => patch({ variables: workflow.variables.filter((item) => item.id !== id) });
 
     return (
-        <Modal title={workflow.createdAt ? "编辑工作流" : "新建工作流"} open={open} width={1080} onCancel={onCancel} onOk={() => onSave(workflow)} okText="保存" cancelText="取消" destroyOnHidden>
+        <Modal title={isNew ? "新建工作流" : "编辑工作流"} open={open} width={1080} onCancel={onCancel} onOk={() => onSave(workflow)} okText="保存" cancelText="取消" destroyOnHidden>
             <div className="grid max-h-[72vh] gap-4 overflow-y-auto pr-1 lg:grid-cols-[minmax(0,1fr)_360px]">
                 <div className="space-y-4">
                     <section className="space-y-3 rounded-lg border border-stone-200 p-3 dark:border-stone-800">
@@ -1721,58 +1794,6 @@ function createBlankWorkflow(config: AiConfig, mode: WorkflowMode = "single_imag
     });
 }
 
-function createStarterWorkflows(config: AiConfig) {
-    return [createStarterWorkflow(config), createStarterSeriesWorkflow(config)];
-}
-
-function createStarterWorkflow(config: AiConfig): CreativeWorkflow {
-    const now = Date.now();
-    return normalizeWorkflow({
-        id: nanoid(),
-        scope: "public",
-        editable: true,
-        name: "电商海报生成",
-        category: "电商海报",
-        description: "固定海报构图、商业摄影质感和营销文案结构，只替换产品与卖点。",
-        mode: "single_image",
-        variables: [createVariable("product_name", "产品名称"), createVariable("selling_points", "核心卖点", "textarea"), createVariable("campaign", "活动信息")],
-        config: {
-            ...createWorkflowConfig(config),
-            promptTemplate: "为 {{product_name}} 生成一张高端电商海报。\n核心卖点：{{selling_points}}\n活动信息：{{campaign}}\n要求：主体清晰、构图高级、商品有强烈质感，画面适合社交媒体和电商首图。",
-        },
-        seriesConfig: createWorkflowSeriesConfig(config),
-        createdAt: now,
-        updatedAt: now,
-    });
-}
-
-function createStarterSeriesWorkflow(config: AiConfig): CreativeWorkflow {
-    const now = Date.now();
-    return normalizeWorkflow({
-        id: nanoid(),
-        scope: "public",
-        editable: true,
-        name: "小红书文章配图组",
-        category: "多图创作",
-        description: "根据文章主题和内容生成多张风格统一的封面、步骤、要点和总结配图。",
-        mode: "multi_image_series",
-        variables: [createVariable("article_topic", "文章主题"), createVariable("article_content", "文章内容", "textarea"), createVariable("visual_style", "视觉风格")],
-        config: {
-            ...createWorkflowConfig(config),
-            count: "1",
-            promptTemplate: "为小红书/公众号文章《{{article_topic}}》生成系列配图。\n文章内容：{{article_content}}\n视觉风格：{{visual_style}}\n要求：画面适合移动端阅读，主题连贯，每张图表达一个清晰信息点。",
-        },
-        seriesConfig: {
-            ...createWorkflowSeriesConfig(config),
-            targetCount: "6",
-            promptInstruction: "拆成封面图、问题/痛点图、核心步骤图、细节说明图、对比/案例图和总结图；每张图都需要独立完整的图片提示词。",
-            concurrency: "3",
-        },
-        createdAt: now,
-        updatedAt: now,
-    });
-}
-
 function createWorkflowConfig(config: AiConfig): WorkflowGenerationConfig {
     return {
         model: config.model || defaultConfig.model,
@@ -1944,10 +1965,6 @@ function extractJSONText(content: string) {
     return "";
 }
 
-function seriesDraftStorageKey(workflowId: string) {
-    return `${SERIES_DRAFT_STORE_PREFIX}${workflowId}`;
-}
-
 function normalizeSeriesDraft(draft: SeriesPromptDraft): SeriesPromptDraft {
     return {
         id: draft.id || nanoid(),
@@ -2008,6 +2025,8 @@ function resolveWorkflowRuntime(workflow: CreativeWorkflow, baseConfig: AiConfig
 }
 
 function resolveWorkflowImageChannelId(config: AiConfig, model: string, ...preferredIds: Array<string | undefined>) {
+    const selected = preferredIds.find((id) => id?.trim());
+    if (config.channelMode === "remote" && selected) return selected.trim();
     const channels = config.channelMode === "remote"
         ? config.publicChannels.map((channel) => ({ id: channel.id || "", models: channel.models || [] }))
         : normalizeLocalChannels(config).map((channel) => ({ id: channel.id, models: channel.models }));
@@ -2093,14 +2112,17 @@ function buildImageHistoryLog({
     };
 }
 
-async function ensureWorkflowCategory(name: string) {
+async function ensureWorkflowCategory(name: string, assertCurrent: () => void) {
+    assertCurrent();
     const trimmed = name.trim();
     if (!trimmed) return null;
     const categories = (await categoryStore.getItem<GenerationCategory[]>(CATEGORY_STORE_KEY)) || [];
+    assertCurrent();
     const existing = categories.find((item) => item.name === trimmed);
     if (existing) return existing;
     const nextCategory = { id: nanoid(), name: trimmed, createdAt: Date.now() };
     await categoryStore.setItem(CATEGORY_STORE_KEY, [...categories, nextCategory]);
+    assertCurrent();
     return nextCategory;
 }
 

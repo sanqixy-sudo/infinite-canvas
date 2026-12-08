@@ -1,16 +1,16 @@
 import axios from "axios";
+import { assertModelSelection, applyModelRequestOptions, modelAccessCapabilities, modelNameForConfig, modelRequestOptions, withModelRequestConfig } from "@/lib/model-access";
+import { requireCloudModelAccess } from "./cloud-model-access";
+import { assertStorageSession } from "@/services/automatic-media-save";
 import { executeParameterTranslation, findParameterTranslation, normalizeTranslationAspectRatio, translationBody, translationHeaders, type TranslationInput } from "./channel-parameter-translation";
 
-import { isMiniMaxChannel, miniMaxModels } from "@/lib/minimax-video";
 import { dataUrlToFile } from "@/lib/image-utils";
 import { isKIESeedreamLayerDecompositionModel } from "@/lib/kie-models";
-import { isMimoChannel, mimoModels } from "@/lib/mimo-tts";
 import { modelChannelAttributionHeaders } from "@/lib/model-channel";
-import { dataUrlToGeminiInlineData, geminiActionUrl, geminiDirectHeaders, geminiErrorMessage, isGeminiConfig, normalizeGeminiBaseUrl } from "@/lib/gemini";
+import { dataUrlToGeminiInlineData, geminiActionUrl, geminiDirectHeaders, geminiErrorMessage, isGeminiConfig } from "@/lib/gemini";
 import { autoSyncImage, imageToDataUrl, resolveImageUrl, type UploadedImage } from "@/services/image-storage";
 import { buildApiUrl, channelIdForActiveModel, channelProtocolForConfig, directAIProviderForConfig, localChannelForActiveModel, type AiConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
-import { fetchAutoDLWorkflows } from "./autodl";
 import { tokenDanceRecoveryMessage } from "./protocols/tokendance";
 import type { ReferenceImage } from "@/types/image";
 import { nanoid } from "nanoid";
@@ -73,6 +73,7 @@ export type CanvasImageTask = {
     completed_at?: string;
     error?: { message?: string };
     error_detail?: string;
+    accountSaveError?: string;
 };
 export type CanvasImageTaskOptions = { nodeId?: string; source?: "canvas" | "image-workbench" | "workflow"; sourceId?: string; clientTaskId?: string; signal?: AbortSignal; onServerTask?: () => void };
 
@@ -166,8 +167,8 @@ function resolveRequestSize(quality: string | undefined, size: string) {
 
 function createImageRequestParams(config: AiConfig): ImageRequestParams {
     const normalizedQuality = normalizeQuality(config.quality);
-    const zhipu = isZhipuImageModel(config.model);
-    const quality = zhipu ? normalizeZhipuImageQuality(config.model, normalizedQuality) : normalizedQuality;
+    const zhipu = isZhipuImageModel(modelNameForConfig(config));
+    const quality = zhipu ? normalizeZhipuImageQuality(modelNameForConfig(config), normalizedQuality) : normalizedQuality;
     return {
         n: normalizeBoundedInteger(config.count, 1, 1, 15),
         quality,
@@ -182,7 +183,7 @@ function isGrokImageModel(model: string) {
 }
 
 function isGrok2APIImageConfig(config: AiConfig) {
-    return channelProtocolForConfig(config) === "grok2api" && isGrokImageModel(config.model);
+    return channelProtocolForConfig(config) === "grok2api" && isGrokImageModel(modelNameForConfig(config));
 }
 
 function isZhipuImageModel(model: string) {
@@ -197,7 +198,7 @@ function normalizeZhipuImageQuality(model: string, quality: string) {
 }
 
 function applyImageGenerationParams(body: Record<string, unknown>, config: AiConfig, params: ImageRequestParams, operation: "generation" | "edit" = "generation") {
-    const model = config.model.trim().toLowerCase();
+    const model = modelNameForConfig(config).trim().toLowerCase();
     const zhipu = isZhipuImageModel(model);
     if (zhipu) {
         if (params.size) body.size = params.size;
@@ -227,20 +228,25 @@ function applyImageGenerationParams(body: Record<string, unknown>, config: AiCon
 
     if (params.size) body.size = params.size;
     if (params.quality && !config.codexCli) body.quality = params.quality;
+    applyModelRequestOptions(body, config);
 }
 
 function applyImageGenerationOptions(body: Record<string, unknown>, config: AiConfig, params: ImageRequestParams) {
-    if (isZhipuImageModel(config.model)) return;
+    if (isZhipuImageModel(modelNameForConfig(config))) { applyModelRequestOptions(body, config); return; }
     if (params.n > 1) body.n = params.n;
     if (config.responseFormatB64Json) body.response_format = "b64_json";
     if (config.streamImages) {
         body.stream = true;
         body.partial_images = params.streamPartialImages;
     }
+    applyModelRequestOptions(body, config);
 }
 
-function assertImageReferencesSupported(model: string, references: ReferenceImage[]) {
-    if (references.length && isZhipuImageModel(model)) throw new ImageRequestError("智谱 GLM-Image 和 CogView 仅支持文生图");
+function assertImageReferencesSupported(config: AiConfig, references: ReferenceImage[]) {
+    const caps = modelAccessCapabilities(config);
+    if (references.length && caps?.imageEdit === false) throw new ImageRequestError("此模型仅支持文生图，请移除参考图或选择支持图生图的模型");
+    if (caps?.maxImages !== undefined && references.length > caps.maxImages) throw new ImageRequestError(`此模型最多支持 ${caps.maxImages} 张参考图`);
+    if (references.length && isZhipuImageModel(modelNameForConfig(config))) throw new ImageRequestError("智谱 GLM-Image 和 CogView 仅支持文生图");
 }
 
 function normalizeBase64Image(value: string, fallbackMime: string) {
@@ -524,6 +530,7 @@ function withPromptGuard(config: AiConfig, prompt: string) {
 }
 
 function usesAccountProxy(config: AiConfig) {
+    requireCloudModelAccess(config);
     const token = useUserStore.getState().token;
     return config.channelMode === "remote" || (config.channelMode === "local" && Boolean(token));
 }
@@ -535,6 +542,7 @@ export function aiApiUrl(config: AiConfig, path: string) {
 }
 
 export function aiHeaders(config: AiConfig, contentType?: string) {
+    requireCloudModelAccess(config);
     const token = useUserStore.getState().token;
     if (config.channelMode === "remote" && !token) throw new Error("请先登录后再使用云端渠道");
     if (config.channelMode === "remote") {
@@ -652,7 +660,7 @@ async function requestImageGenerationSingle(config: AiConfig & { seedIndex?: num
     if (isGeminiConfig(config)) return requestGeminiImageSingle(config, prompt, [], params);
 
     // 针对 Agnes 渠道文生图模型定制精简 Payload，避免传入官方文档未声明的 seed 参数。
-    if (isAgnesImageModel(config.model)) {
+    if (isAgnesImageModel(modelNameForConfig(config))) {
         const body: Record<string, unknown> = {
             model: config.model,
             prompt: withPromptGuard(config, withSystemPrompt(config, prompt)),
@@ -740,7 +748,7 @@ async function createGrokImageEditBody(config: AiConfig, prompt: string, referen
         body.stream = true;
         body.partial_images = params.streamPartialImages;
     }
-    return body;
+    return applyModelRequestOptions(body, config);
 }
 
 async function requestGrokImageEditSingle(config: AiConfig, prompt: string, references: ReferenceImage[], params: ImageRequestParams): Promise<GeneratedImage[]> {
@@ -789,6 +797,9 @@ async function requestImageEditSingle(config: AiConfig, prompt: string, referenc
         formData.set("stream", "true");
         formData.set("partial_images", String(params.streamPartialImages));
     }
+    const options = modelRequestOptions(config);
+    if (options.sendQuality === false) formData.delete("quality");
+    if (options.responseFormat) formData.set("response_format", options.responseFormat);
     const files = await Promise.all(references.map(async (image) => dataUrlToFile({ ...image, dataUrl: await imageToDataUrl(image) })));
     files.forEach((file) => formData.append("image", file));
 
@@ -831,7 +842,7 @@ function createResponsesImageTool(config: AiConfig, params: ImageRequestParams, 
         action: isEdit ? "edit" : "generate",
         size: params.size || "auto",
     };
-    if (params.quality && !config.codexCli) tool.quality = params.quality;
+    if (params.quality && !config.codexCli && modelRequestOptions(config).sendQuality !== false) tool.quality = params.quality;
     if (config.streamImages) tool.partial_images = params.streamPartialImages;
     return tool;
 }
@@ -854,7 +865,7 @@ function createResponsesInput(config: AiConfig, prompt: string, inputImageDataUr
 }
 
 function createChatImageBody(config: AiConfig, prompt: string, inputImageDataUrls: string[], params: ImageRequestParams) {
-    const image = geminiImageSettings(config.model, config.quality, config.size, params.size);
+    const image = geminiImageSettings(modelNameForConfig(config), config.quality, config.size, params.size);
     const imageConfig = {
         ...(image.aspectRatio ? { aspect_ratio: image.aspectRatio } : {}),
         ...(image.imageSize ? { image_size: image.imageSize } : {}),
@@ -961,10 +972,10 @@ async function requestImages(config: AiConfig & { seedIndex?: number; seedCount?
 		const result = await executeParameterTranslation(config,translation,input,signal);
 		return result.urls.map((dataUrl) => ({id:nanoid(),dataUrl}));
 	}
-    assertImageReferencesSupported(config.model, references);
+    assertImageReferencesSupported(config, references);
     const params = { ...createImageRequestParams(config), signal };
     const inputImageDataUrls = references.length ? await Promise.all(references.map((image) => imageToDataUrl(image))) : [];
-    const useConcurrentSingleRequests = isGeminiConfig(config) || config.apiMode === "responses" || config.apiMode === "chat" || config.codexCli || config.streamImages || isZhipuImageModel(config.model);
+    const useConcurrentSingleRequests = isGeminiConfig(config) || config.apiMode === "responses" || config.apiMode === "chat" || config.codexCli || config.streamImages || isZhipuImageModel(modelNameForConfig(config));
     if (params.n > 1 && useConcurrentSingleRequests) {
         const results = await Promise.allSettled(Array.from({ length: params.n }, () => requestImages({ ...config, count: "1" }, prompt, references, signal)));
         const images = results.flatMap((result) => (result.status === "fulfilled" ? result.value : []));
@@ -972,11 +983,11 @@ async function requestImages(config: AiConfig & { seedIndex?: number; seedCount?
         const firstError = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
         throw firstError?.reason || new Error("所有并发请求均失败");
     }
-    if (references.length && isAgnesImageModel(config.model)) {
+    if (references.length && isAgnesImageModel(modelNameForConfig(config))) {
         return requestAgnesImageEdit(config, prompt, references, params);
     }
-    if (config.apiMode === "chat" && !isGeminiConfig(config) && !isZhipuImageModel(config.model)) return requestChatImagesSingle(config, prompt, inputImageDataUrls, params);
-    if (config.apiMode === "responses" && !isGeminiConfig(config) && !isZhipuImageModel(config.model)) return requestResponsesSingle(config, prompt, inputImageDataUrls, params);
+    if (config.apiMode === "chat" && !isGeminiConfig(config) && !isZhipuImageModel(modelNameForConfig(config))) return requestChatImagesSingle(config, prompt, inputImageDataUrls, params);
+    if (config.apiMode === "responses" && !isGeminiConfig(config) && !isZhipuImageModel(modelNameForConfig(config))) return requestResponsesSingle(config, prompt, inputImageDataUrls, params);
     return references.length ? requestImageEditSingle(config, prompt, references, params) : requestImageGenerationSingle(config, prompt, params);
 }
 
@@ -995,28 +1006,33 @@ async function imageTranslationInput(config: AiConfig, prompt: string, reference
     };
 }
 
-async function syncGeneratedImages(images: GeneratedImage[]) {
+async function syncGeneratedImages(images: GeneratedImage[], token = useUserStore.getState().token) {
+    assertStorageSession(token);
     return Promise.all(images.map(async (image) => {
-        const stored = await autoSyncImage(image.dataUrl, image.id, image.storageKey);
-        return stored ? { id: image.id, dataUrl: stored.url, seed: image.seed, storageKey: stored.storageKey, width: stored.width, height: stored.height, bytes: stored.bytes, mimeType: stored.mimeType } : image;
+        const stored = await autoSyncImage(image.dataUrl, image.id, image.storageKey, token);
+        return stored ? { id: image.id, dataUrl: stored.url, seed: image.seed, storageKey: stored.storageKey, width: stored.width, height: stored.height, bytes: stored.bytes, mimeType: stored.mimeType, accountSaveError: stored.accountSaveError } : image;
     }));
 }
 
-async function syncCanvasImageTask(task: CanvasImageTask, resultId = task.started_at): Promise<CanvasImageTask> {
+async function syncCanvasImageTask(task: CanvasImageTask, resultId = task.started_at, token = useUserStore.getState().token): Promise<CanvasImageTask> {
+    assertStorageSession(token);
     if (!["completed", "complete", "done", "succeeded", "success"].includes((task.status || "").toLowerCase())) return task;
     const urls = [...new Set([...(task.image_urls || []), task.image_url || task.url || ""].map((url) => url.trim()).filter(Boolean))];
-    const imageStorage = await Promise.all(urls.map((url, index) => autoSyncImage(url, `${task.id}:${resultId}:${index}`, index === 0 ? task.storageKey : undefined)));
+    const imageStorage = await Promise.all(urls.map((url, index) => autoSyncImage(url, `${task.id}:${resultId}:${index}`, index === 0 ? task.storageKey : undefined, token)));
     if (!imageStorage.some(Boolean)) return task;
     const syncedUrls = urls.map((url, index) => imageStorage[index]?.url || url);
     const stored = imageStorage[0];
-    return { ...task, ...(stored ? { storageKey: stored.storageKey, bytes: stored.bytes, mimeType: stored.mimeType } : {}), url: syncedUrls[0], image_url: syncedUrls[0], ...(task.image_urls?.length ? { image_urls: syncedUrls } : {}), imageStorage };
+    return { ...task, ...(stored ? { storageKey: stored.storageKey, bytes: stored.bytes, mimeType: stored.mimeType, accountSaveError: stored.accountSaveError } : {}), url: syncedUrls[0], image_url: syncedUrls[0], ...(task.image_urls?.length ? { image_urls: syncedUrls } : {}), imageStorage };
 }
 
 export async function requestGeneration(config: AiConfig & { seedIndex?: number; seedCount?: number }, prompt: string) {
+    config = withModelRequestConfig(config);
+    assertModelSelection(config);
+    const token = requireCloudModelAccess(config);
     try {
         const images = await requestImages(config, prompt, []);
         refreshRemoteUser(config);
-        return syncGeneratedImages(images);
+        return syncGeneratedImages(images, token);
     } catch (error) {
         if (error instanceof ImageRequestError) throw error;
         throw new Error(error instanceof Error ? error.message : "请求失败");
@@ -1024,10 +1040,13 @@ export async function requestGeneration(config: AiConfig & { seedIndex?: number;
 }
 
 export async function requestEdit(config: AiConfig & { seedIndex?: number; seedCount?: number }, prompt: string, references: ReferenceImage[]) {
+    config = withModelRequestConfig(config);
+    assertModelSelection(config);
+    const token = requireCloudModelAccess(config);
     try {
         const images = await requestImages(config, prompt, references);
         refreshRemoteUser(config);
-        return syncGeneratedImages(images);
+        return syncGeneratedImages(images, token);
     } catch (error) {
         if (error instanceof ImageRequestError) throw error;
         throw new Error(error instanceof Error ? error.message : "请求失败");
@@ -1035,6 +1054,9 @@ export async function requestEdit(config: AiConfig & { seedIndex?: number; seedC
 }
 
 export async function createCanvasImageTask(config: AiConfig & { seedIndex?: number; seedCount?: number }, prompt: string, references: ReferenceImage[], options: CanvasImageTaskOptions = {}): Promise<CanvasImageTask> {
+    config = withModelRequestConfig(config);
+    assertModelSelection(config);
+    const token = requireCloudModelAccess(config);
 	const translation = await findParameterTranslation(config);
     if (!usesAccountProxy(config)) {
         const images = await requestImages({ ...config, count: "1" }, prompt, references, options.signal);
@@ -1051,12 +1073,13 @@ export async function createCanvasImageTask(config: AiConfig & { seedIndex?: num
             status: "completed",
             progress: 100,
             image_url: image.dataUrl,
-            ...(translation || isKIESeedreamLayerDecompositionModel(config.model) ? { image_urls: images.map((item) => item.dataUrl) } : {}),
+            ...(translation || isKIESeedreamLayerDecompositionModel(modelNameForConfig(config)) ? { image_urls: images.map((item) => item.dataUrl) } : {}),
         }, image.id);
     }
     const params = createImageRequestParams({ ...config, count: "1" });
     const request: RequestInit = translation ? {method:"POST",headers:translationHeaders(config,translation),body:JSON.stringify({endpoint:references.length ? "/images/edits" : "/images/generations",nodeId:options.nodeId || "",source:options.source || "canvas",sourceId:options.sourceId || "",clientTaskId:options.clientTaskId || "",prompt,request:translationBody(config,await imageTranslationInput(config,prompt,references,params))})} : await createCanvasImageTaskRequest({ ...config, count: "1" }, prompt, references, params, options);
     options.signal?.throwIfAborted();
+    assertStorageSession(token);
     options.onServerTask?.();
     const response = await fetch("/api/v1/canvas/image-tasks", request);
     if (!response.ok) {
@@ -1066,7 +1089,7 @@ export async function createCanvasImageTask(config: AiConfig & { seedIndex?: num
     const payload = (await response.json()) as { code?: number; msg?: string; data?: CanvasImageTask };
     if (payload.code !== 0 || !payload.data) throw new ImageRequestError(payload.msg || "图片任务创建失败", payload);
     refreshRemoteUser(config);
-    return syncCanvasImageTask(payload.data);
+    return syncCanvasImageTask(payload.data, payload.data.started_at, token);
 }
 
 export async function pollCanvasImageTaskStatus(taskId: string, signal?: AbortSignal): Promise<CanvasImageTask> {
@@ -1082,11 +1105,11 @@ export async function pollCanvasImageTaskStatus(taskId: string, signal?: AbortSi
     }
     const payload = (await response.json()) as { code?: number; msg?: string; data?: CanvasImageTask };
     if (payload.code !== 0 || !payload.data) throw new ImageRequestError(payload.msg || "读取图片任务失败", payload);
-    return syncCanvasImageTask(payload.data);
+    return syncCanvasImageTask(payload.data, payload.data.started_at, token);
 }
 
 async function createCanvasImageTaskRequest(config: AiConfig & { seedIndex?: number; seedCount?: number }, prompt: string, references: ReferenceImage[], params: ImageRequestParams, options: CanvasImageTaskOptions): Promise<RequestInit> {
-    assertImageReferencesSupported(config.model, references);
+    assertImageReferencesSupported(config, references);
     const taskChannelId = channelIdForActiveModel(config);
     const taskChannelHeader: Record<string, string> = config.channelMode === "remote" && taskChannelId ? { "X-Model-Channel-ID": taskChannelId } : {};
     const tokenHeaders = { ...aiHeaders(config), ...taskChannelHeader };
@@ -1100,7 +1123,7 @@ async function createCanvasImageTaskRequest(config: AiConfig & { seedIndex?: num
             body: JSON.stringify({ endpoint: references.length ? "/images/edits" : "/images/generations", ...meta, request: body }),
         };
     }
-    if (references.length && isAgnesImageModel(config.model)) {
+    if (references.length && isAgnesImageModel(modelNameForConfig(config))) {
         const imageUrls = await Promise.all(
             references.map(async (ref) => {
                 const resolvedUrl = await resolveImageUrl(ref.storageKey, "");
@@ -1123,7 +1146,7 @@ async function createCanvasImageTaskRequest(config: AiConfig & { seedIndex?: num
             body: JSON.stringify({ endpoint: "/images/generations", ...meta, request: body }),
         };
     }
-    if (config.apiMode === "chat" && !isZhipuImageModel(config.model)) {
+    if (config.apiMode === "chat" && !isZhipuImageModel(modelNameForConfig(config))) {
         const inputImageDataUrls = references.length ? await Promise.all(references.map((image) => imageToDataUrl(image))) : [];
         return {
             method: "POST",
@@ -1131,7 +1154,7 @@ async function createCanvasImageTaskRequest(config: AiConfig & { seedIndex?: num
             body: JSON.stringify({ endpoint: "/chat/completions", ...meta, request: createChatImageBody(config, prompt, inputImageDataUrls, params) }),
         };
     }
-    if (config.apiMode === "responses" && !isZhipuImageModel(config.model)) {
+    if (config.apiMode === "responses" && !isZhipuImageModel(modelNameForConfig(config))) {
         const inputImageDataUrls = references.length ? await Promise.all(references.map((image) => imageToDataUrl(image))) : [];
         const body: Record<string, unknown> = {
             model: config.model,
@@ -1173,11 +1196,14 @@ async function createCanvasImageTaskRequest(config: AiConfig & { seedIndex?: num
             formData.set("partial_images", String(params.streamPartialImages));
         }
         if (params.size) formData.set("size", params.size);
+        const requestOptions = modelRequestOptions(config);
+        if (requestOptions.sendQuality === false) formData.delete("quality");
+        if (requestOptions.responseFormat) formData.set("response_format", requestOptions.responseFormat);
         const files = await Promise.all(references.map(async (image) => dataUrlToFile({ ...image, dataUrl: await imageToDataUrl(image) })));
         files.forEach((file) => formData.append("image", file));
         return { method: "POST", headers: tokenHeaders, body: formData };
     }
-    if (isAgnesImageModel(config.model)) {
+    if (isAgnesImageModel(modelNameForConfig(config))) {
         const body: Record<string, unknown> = {
             model: config.model,
             prompt: withPromptGuard(config, withSystemPrompt(config, prompt)),
@@ -1203,6 +1229,16 @@ async function createCanvasImageTaskRequest(config: AiConfig & { seedIndex?: num
 }
 
 export async function requestImageQuestion(config: AiConfig, messages: ChatCompletionMessage[], onDelta: (text: string) => void) {
+    config = withModelRequestConfig(config);
+    assertModelSelection(config);
+    requireCloudModelAccess(config);
+    if (modelAccessCapabilities(config)?.vision === false && messages.some((message) => Array.isArray(message.content) && message.content.some((part) => part.type === "image_url"))) throw new ImageRequestError("此文字模型不支持图片输入，请选择支持视觉的模型");
+    if (config.apiMode === "responses") {
+        const { requestCanvasAgentTurn } = await import("./canvas-agent");
+        const result = await withTimeout(IMAGE_REQUEST_TIMEOUT_SECONDS, undefined, (signal) => requestCanvasAgentTurn({ config: { ...config, textModel: config.model, textChannelId: channelIdForActiveModel(config) }, systemPrompt: config.systemPrompts.text || config.systemPrompt, messages, tools: [], toolMode: "prompt-json", signal }));
+        onDelta(result.content);
+        return result.content;
+    }
     if (isGeminiConfig(config)) return requestGeminiText(config, messages, onDelta);
     let answer = "";
 
@@ -1211,7 +1247,7 @@ export async function requestImageQuestion(config: AiConfig, messages: ChatCompl
             const response = await fetch(aiApiUrl(config, "/chat/completions"), {
                 method: "POST",
                 headers: aiHeaders(config, "application/json"),
-                body: JSON.stringify({ model: config.model, messages: withSystemMessage(config, messages), stream: true }),
+                body: JSON.stringify(applyModelRequestOptions({ model: config.model, messages: withSystemMessage(config, messages), stream: true }, config, "text")),
                 signal,
             });
             if (!response.ok) {
@@ -1253,49 +1289,6 @@ export async function requestImageQuestion(config: AiConfig, messages: ChatCompl
     return answer || "没有返回内容";
 }
 
-export async function fetchImageModels(config: AiConfig) {
-    if (config.channelMode === "remote") return config.models;
-    const channel = localChannelForActiveModel(config);
-    if (channel?.protocol === "gemini") return fetchGeminiModels(channel.baseUrl, channel.apiKey);
-    if (channel?.protocol === "autodl") return (await fetchAutoDLWorkflows(channel.baseUrl)).map((workflow) => workflow.uuid);
-    if (isMiniMaxChannel(channel)) return [...miniMaxModels];
-    if (isMimoChannel(channel || { baseUrl: config.baseUrl })) return [...mimoModels];
-    if (channel?.protocol === "ark" && buildApiUrl(channel.baseUrl, "").toLowerCase().endsWith("/api/plan/v3")) return [
-        "doubao-seed-2.0-mini",
-        "doubao-seed-2.0-lite",
-        "deepseek-v4-flash",
-        "glm-5.3-flash",
-        "doubao-seed-2.1-turbo",
-        "doubao-seed-evolving",
-        "minimax-m3",
-        "glm-5.3",
-        "kimi-k2.7-code",
-        "deepseek-v4-pro",
-        "kimi-k3",
-        "deepseek-v4.1-flash",
-        "doubao-seedance-2.5",
-        "doubao-seedance-2.0",
-        "doubao-seedance-2.0-fast",
-        "doubao-seedance-2.0-mini",
-        "doubao-seedance-1.5-pro",
-    ];
-    try {
-        const response = await axios.get<{ data?: Array<{ id?: string }>; error?: { message?: string } }>(buildApiUrl(config.baseUrl, "/models"), {
-            headers: {
-                Authorization: `Bearer ${config.apiKey}`,
-                ...modelChannelAttributionHeaders(channel?.protocol || ""),
-            },
-            timeout: IMAGE_REQUEST_TIMEOUT_SECONDS * 1000,
-        });
-        return (response.data.data || [])
-            .map((model) => model.id)
-            .filter((id): id is string => Boolean(id))
-            .sort((a, b) => a.localeCompare(b));
-    } catch (error) {
-        throw new Error(readAxiosError(error, "读取模型失败"));
-    }
-}
-
 async function requestGeminiImageSingle(config: AiConfig, prompt: string, references: ReferenceImage[], params: ImageRequestParams): Promise<GeneratedImage[]> {
     const body = await createGeminiImageBody(config, prompt, references, params);
     const proxy = usesAccountProxy(config);
@@ -1319,7 +1312,7 @@ async function requestGeminiImageSingle(config: AiConfig, prompt: string, refere
 }
 
 async function createGeminiImageBody(config: AiConfig, prompt: string, references: ReferenceImage[], params: ImageRequestParams) {
-    const image = geminiImageSettings(config.model, config.quality, config.size, params.size);
+    const image = geminiImageSettings(modelNameForConfig(config), config.quality, config.size, params.size);
     const parts: Array<Record<string, unknown>> = [{ text: withPromptGuard(config, prompt) }];
     const dataUrls = await Promise.all(references.map(imageToDataUrl));
     parts.push(...dataUrls.map(dataUrlToGeminiInlineData));
@@ -1365,6 +1358,7 @@ function parseGeminiImages(payload: Record<string, unknown>) {
         const content = candidate.content && typeof candidate.content === "object" ? candidate.content as Record<string, unknown> : {};
         const parts = Array.isArray(content.parts) ? content.parts as Array<Record<string, unknown>> : [];
         return parts.flatMap((part) => {
+            if (part.thought === true) return [];
             const inlineData = part.inlineData && typeof part.inlineData === "object" ? part.inlineData as Record<string, unknown> : {};
             const data = typeof inlineData.data === "string" ? inlineData.data : "";
             if (!data) return [];
@@ -1390,7 +1384,7 @@ async function requestGeminiText(config: AiConfig, messages: ChatCompletionMessa
         throw new ImageRequestError(error.message, error.detail);
     }
     let answer = "";
-    await readJsonServerSentEvents(response, (event) => {
+    const readPart = (event: Record<string, unknown>) => {
         const candidates = Array.isArray(event.candidates) ? event.candidates as Array<Record<string, unknown>> : [];
         const delta = candidates.flatMap((candidate) => {
             const content = candidate.content && typeof candidate.content === "object" ? candidate.content as Record<string, unknown> : {};
@@ -1400,7 +1394,9 @@ async function requestGeminiText(config: AiConfig, messages: ChatCompletionMessa
             answer += delta;
             onDelta(answer);
         }
-    });
+    };
+    if (isEventStreamResponse(response)) await readJsonServerSentEvents(response, readPart);
+    else readPart(await response.json());
     refreshRemoteUser(config);
     return answer || "没有返回内容";
 }
@@ -1421,27 +1417,8 @@ async function createGeminiTextBody(config: AiConfig, messages: ChatCompletionMe
         }
         contents.push({ role: message.role === "assistant" ? "model" : "user", parts });
     }
-    return { model: config.model, stream: true, ...(systemParts.length ? { systemInstruction: { parts: systemParts } } : {}), contents };
-}
-
-async function fetchGeminiModels(baseUrl: string, apiKey: string) {
-    const result: string[] = [];
-    let pageToken = "";
-    do {
-        const url = new URL(`${normalizeGeminiBaseUrl(baseUrl)}/v1beta/models`);
-        if (pageToken) url.searchParams.set("pageToken", pageToken);
-        const response = await fetch(url, { headers: { "x-goog-api-key": apiKey } });
-        if (!response.ok) throw new Error(geminiErrorMessage(await response.json().catch(() => ({})), `读取模型失败（${response.status}）`));
-        const payload = await response.json() as { models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>; nextPageToken?: string };
-        for (const item of payload.models || []) {
-            const name = item.name?.replace(/^models\//, "") || "";
-            const methods = item.supportedGenerationMethods || [];
-            if (name && !/embed|embedding/i.test(name) && (methods.includes("generateContent") || methods.includes("predictLongRunning") || /^(veo-|imagen-)/i.test(name))) result.push(name);
-        }
-        pageToken = payload.nextPageToken || "";
-    } while (pageToken);
-    if (!result.length) throw new Error("Gemini 模型列表为空");
-    return Array.from(new Set(result)).sort((a, b) => a.localeCompare(b));
+    const options = modelRequestOptions(config);
+    return { model: config.model, stream: options.stream ?? true, ...(options.maxTokens ? { generationConfig: { maxOutputTokens: options.maxTokens } } : {}), ...(systemParts.length ? { systemInstruction: { parts: systemParts } } : {}), contents };
 }
 
 function withoutModel<T extends { model: string; stream?: boolean }>(body: T) {
@@ -1474,7 +1451,7 @@ function applyAgnesImageSize(
     config: AiConfig,
     params: ImageRequestParams,
 ) {
-    if (!isAgnesImage21Model(config.model)) {
+    if (!isAgnesImage21Model(modelNameForConfig(config))) {
         if (params.size) body.size = params.size;
         return;
     }
@@ -1567,6 +1544,7 @@ export async function listCanvasImageTasks(config: AiConfig, sources: Array<"ima
 }
 
 export async function batchCanvasImageTaskStatus(config: AiConfig, ids: string[]) {
+    const token = requireCloudModelAccess(config);
     const taskIds = Array.from(new Set(ids.map((id) => id.trim()).filter(Boolean)));
     if (!usesAccountProxy(config) || !taskIds.length) return [];
     const response = await fetch("/api/v1/canvas/image-tasks/status", {
@@ -1580,7 +1558,7 @@ export async function batchCanvasImageTaskStatus(config: AiConfig, ids: string[]
     }
     const payload = (await response.json()) as { code?: number; msg?: string; data?: CanvasImageTask[] };
     if (payload.code !== 0 || !Array.isArray(payload.data)) throw new ImageRequestError(payload.msg || "读取图片任务失败", payload);
-    return Promise.all(payload.data.map((task) => syncCanvasImageTask(task)));
+    return Promise.all(payload.data.map((task) => syncCanvasImageTask(task, task.started_at, token)));
 }
 
 export async function deleteCanvasImageTask(config: AiConfig, task?: CanvasImageTask | null) {

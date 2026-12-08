@@ -1,12 +1,14 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import { FileText, Image as ImageIcon, Music2, Plus, Video, X } from "lucide-react";
-import { Popover } from "antd";
+import { Popover, type GetRef } from "antd";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { buildAllCanvasResourceReferences, type CanvasResourceReference } from "../utils/canvas-resource-references";
 import type { CanvasNodeData } from "../types";
+import { observeCanvasAnchor } from "../hooks/use-canvas-popover-position";
 
 export function CanvasNodeReferenceBar({ nodeId, connectedNodes, onDisconnect, onStartSelection }: { nodeId: string; connectedNodes: CanvasNodeData[]; onDisconnect?: (fromNodeId: string, toNodeId: string) => void; onStartSelection?: (nodeId: string) => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
@@ -26,10 +28,16 @@ export function CanvasNodeReferenceBar({ nodeId, connectedNodes, onDisconnect, o
 
 function ReferenceItem({ reference, onRemove }: { reference: CanvasResourceReference; onRemove: () => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const [open, setOpen] = useState(false);
+    const popup = useRef<GetRef<typeof Popover>>(null);
+    useEffect(() => {
+        const trigger = popup.current?.nativeElement;
+        if (open && trigger) return observeCanvasAnchor(trigger, () => popup.current?.forceAlign());
+    }, [open]);
     const Icon = reference.kind === "image" ? ImageIcon : reference.kind === "video" ? Video : reference.kind === "audio" ? Music2 : FileText;
     const isMedia = reference.kind === "image" || reference.kind === "video";
     return (
-        <Popover placement="topLeft" mouseEnterDelay={0.15} content={<ReferencePreview reference={reference} />} arrow={!isMedia} destroyOnHidden={reference.kind === "video"} styles={isMedia ? { container: { padding: 0, background: "transparent", boxShadow: "none" } } : undefined}>
+        <Popover ref={popup} open={open} onOpenChange={setOpen} getPopupContainer={() => document.body} placement="topLeft" align={{ overflow: { adjustX: true, adjustY: true, shiftX: true, shiftY: true } }} mouseEnterDelay={0.15} content={<ReferencePreview reference={reference} />} arrow={!isMedia} destroyOnHidden={reference.kind === "video"} styles={{ container: { maxHeight: "calc(100dvh - 24px)", maxWidth: "calc(100vw - 24px)", overflow: "auto", ...(isMedia ? { padding: 0, background: "transparent", boxShadow: "none" } : {}) } }}>
             <div className="group relative grid size-12 shrink-0 place-items-center rounded-xl border" style={{ background: theme.toolbar.activeBg, borderColor: theme.toolbar.border }}>
                 <span className="grid size-full place-items-center overflow-hidden rounded-[inherit]">
                     {reference.kind === "image" && reference.previewUrl ? <img src={reference.previewUrl} alt="" className="size-full object-cover" /> : reference.kind === "video" && reference.previewUrl ? <video src={reference.previewUrl} className="size-full object-cover" muted /> : <Icon className="size-4 opacity-65" />}
@@ -41,8 +49,8 @@ function ReferenceItem({ reference, onRemove }: { reference: CanvasResourceRefer
 }
 
 function ReferencePreview({ reference }: { reference: CanvasResourceReference }) {
-    if (reference.kind === "image" && reference.previewUrl) return <img src={reference.previewUrl} alt={reference.title} className="block max-h-52 max-w-72 rounded-lg object-contain" />;
-    if (reference.kind === "video" && reference.previewUrl) return <video src={reference.previewUrl} className="block max-h-52 max-w-72 rounded-lg" autoPlay muted playsInline preload="metadata" />;
-    if (reference.kind === "audio" && reference.previewUrl) return <audio src={reference.previewUrl} className="w-72" controls />;
-    return <div className="max-h-52 w-72 overflow-auto whitespace-pre-wrap text-sm">{reference.text || reference.title || "暂无内容"}</div>;
+    if (reference.kind === "image" && reference.previewUrl) return <img src={reference.previewUrl} alt={reference.title} className="block max-h-52 max-w-[min(18rem,calc(100vw-24px))] rounded-lg object-contain" />;
+    if (reference.kind === "video" && reference.previewUrl) return <video src={reference.previewUrl} className="block max-h-52 max-w-[min(18rem,calc(100vw-24px))] rounded-lg" autoPlay muted playsInline preload="metadata" />;
+    if (reference.kind === "audio" && reference.previewUrl) return <audio src={reference.previewUrl} className="w-72 max-w-[calc(100vw-48px)]" controls />;
+    return <div className="max-h-52 w-72 max-w-[calc(100vw-48px)] overflow-auto whitespace-pre-wrap text-sm">{reference.text || reference.title || "暂无内容"}</div>;
 }

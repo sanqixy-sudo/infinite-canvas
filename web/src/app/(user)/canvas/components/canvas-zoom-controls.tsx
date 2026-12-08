@@ -57,8 +57,8 @@ export function CanvasZoomControls({ scale, onScaleChange, onReset, isMiniMapOpe
                     <Button type="text" className="!h-8 !w-8 !min-w-8 !p-0" style={shortcutsOpen ? activeStyle : { color: theme.toolbar.item }} icon={<HelpCircle className="size-4" />} onClick={() => setShortcutsOpen(true)} aria-label="快捷键" />
                 </Tooltip>
             </div>
-            <Modal title="快捷键" open={shortcutsOpen} onCancel={() => setShortcutsOpen(false)} footer={null} centered>
-                <div className="space-y-3 border-t pt-4 text-sm" style={{ borderColor: theme.node.stroke }}>
+            <Modal title="快捷键" open={shortcutsOpen} width={400} onCancel={() => setShortcutsOpen(false)} footer={null} centered styles={{ body: { maxHeight: "calc(100dvh - 180px)", overflowY: "auto" } }}>
+                <div className="space-y-2 border-t pt-3 text-[13px]" style={{ borderColor: theme.node.stroke }}>
                     <Shortcut label="Space + 拖动" value="临时反转选择/移动工具" />
                     <Shortcut label="滚轮" value="缩放画布" />
                     <Shortcut label="拖动" value="使用当前工具操作画布" />
@@ -74,9 +74,9 @@ export function CanvasZoomControls({ scale, onScaleChange, onReset, isMiniMapOpe
 
 function Shortcut({ label, value }: { label: ReactNode; value: string }) {
     return (
-        <div className="flex items-center justify-between gap-4">
-            <span className="text-base font-medium">{label}</span>
-            <span className="opacity-60">{value}</span>
+        <div className="flex items-start justify-between gap-3">
+            <span className="min-w-0 flex-1 font-medium">{label}</span>
+            <span className="min-w-0 flex-1 text-right opacity-60">{value}</span>
         </div>
     );
 }

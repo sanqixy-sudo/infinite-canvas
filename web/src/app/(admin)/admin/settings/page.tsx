@@ -1,22 +1,19 @@
 "use client";
 
-import { CheckCircleOutlined, DeleteOutlined, FormatPainterOutlined, LoadingOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
+import { CheckCircleOutlined, DeleteOutlined, FormatPainterOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
 import { json } from "@codemirror/lang-json";
-import { App, Button, Card, Col, Drawer, Flex, Form, Input, InputNumber, Modal, Row, Segmented, Select, Space, Switch, Table, Tabs, Tag, Typography } from "antd";
+import { App, Button, Card, Col, Drawer, Flex, Form, Input, InputNumber, Row, Segmented, Select, Space, Switch, Table, Tabs, Tag, Typography } from "antd";
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { settingsEditorValue, mergeSettingsEditorValue } from "./settings-editor";
 import { EditorView } from "@uiw/react-codemirror";
 
-import { ChannelModelSelectorModal } from "@/components/channel-model-selector-modal";
 import type { WorkflowChannelSettings } from "@/components/workflow/workflow-channel-pane";
-import { useAutoDLWorkflowNames } from "@/hooks/use-autodl-workflow";
-import { isWorkflowProtocol, modelChannelApiKeyUrls, modelChannelDefaultBaseUrls, modelChannelProtocolOptions } from "@/lib/model-channel";
-import { startTokenDanceOAuth } from "@/lib/tokendance-oauth";
-import { fetchAdminSettings, fetchChannelModels, measureAdminStorageProvider, saveAdminSettings, testChannelModel, type AdminModelChannel, type AdminModelCost, type AdminSettings, type AdminStorageProvider } from "@/services/api/admin";
+import { isWorkflowProtocol, modelChannelDefaultBaseUrls, modelChannelProtocolOptions } from "@/lib/model-channel";
+import { fetchAdminSettings, measureAdminStorageProvider, saveAdminSettings, type AdminModelChannel, type AdminModelCost, type AdminSettings, type AdminStorageProvider } from "@/services/api/admin";
 import { clearStorageConfigCache as clearMediaStorageConfigCache } from "@/services/file-storage";
 import { clearStorageConfigCache as clearImageStorageConfigCache } from "@/services/image-storage";
 import { useUserStore } from "@/stores/use-user-store";
-import type { ModelCapabilities } from "@/stores/use-config-store";
 
 const CodeMirror = dynamic(() => import("@uiw/react-codemirror"), { ssr: false });
 const WorkflowChannelPane = dynamic(() => import("@/components/workflow/workflow-channel-pane").then((module) => module.WorkflowChannelPane), { ssr: false });
@@ -46,15 +43,15 @@ const emptySettings: AdminSettings = {
             defaultTextModel: "",
             systemPrompt: "",
             systemPrompts: { image: "", video: "", text: "", workflow: "", workflowAgent: "" },
-            allowCustomChannel: true,
+            allowCustomChannel: false,
             allowUserRemoteChannel: false,
         },
         auth: { allowRegister: true, linuxDo: { enabled: false } },
-        storage: { mode: "local_indexeddb", allowUserProvider: false },
+        storage: { mode: "local", allowUserProvider: false },
     },
-    private: { channels: [], promptSync: { enabled: true, cron: "0 0 * * *" }, aiLog: { localDirectReportEnabled: false, cleanup: { enabled: false, retentionDays: 14, cron: "0 3 * * *" } }, auth: { linuxDo: { clientId: "", clientSecret: "" } }, storage: { mode: "local_indexeddb", allowUserProvider: false, allowUserGlobalProvider: true, autoSyncAllAssets: false, providers: [], roundRobinCursor: 0, capacityCheck: { enabled: false, cron: "0 */6 * * *" }, capacityLimitBytes: 9 * 1024 * 1024 * 1024 } },
+    private: { channels: [], promptSync: { enabled: true, cron: "0 0 * * *" }, aiLog: { localDirectReportEnabled: false, cleanup: { enabled: false, retentionDays: 14, cron: "0 3 * * *" } }, auth: { linuxDo: { clientId: "", clientSecret: "" } }, storage: { mode: "local", allowUserProvider: false, allowUserGlobalProvider: true, autoSyncAllAssets: true, providers: [], roundRobinCursor: 0, capacityCheck: { enabled: false, cron: "0 */6 * * *" }, capacityLimitBytes: 9 * 1024 * 1024 * 1024 } },
 };
-const emptyChannel: AdminModelChannel = { id: "", protocol: "openai", name: "", baseUrl: modelChannelDefaultBaseUrls.openai, apiKey: "", models: [], weight: 1, timeout: 600, enabled: true, remark: "" };
+const emptyChannel: AdminModelChannel = { id: "", protocol: "runninghub", name: "", baseUrl: modelChannelDefaultBaseUrls.runninghub, apiKey: "", models: [], weight: 1, timeout: 600, enabled: true, remark: "" };
 const emptyS3StorageProvider: AdminStorageProvider = { id: "", name: "", type: "s3", endpoint: "", region: "auto", bucket: "", accessKeyId: "", secretAccessKey: "", publicBaseUrl: "", pathPrefix: "canvas", username: "", password: "", weight: 1, enabled: true, ownerUserId: "", capacityBytes: 0, capacityCheckedAt: "", capacityExceeded: false };
 const emptyWebDAVStorageProvider: AdminStorageProvider = { ...emptyS3StorageProvider, name: "", type: "webdav", region: "" };
 
@@ -63,6 +60,9 @@ type EditorMode = "visual" | "json";
 
 export default function AdminSettingsPage() {
     const token = useUserStore((state) => state.token);
+    const sessionVersion = useUserStore((state) => state.sessionVersion);
+    const mounted = useRef(false), loadSequence = useRef(0), saving = useRef(false);
+    const currentSession = () => mounted.current && useUserStore.getState().token === token && useUserStore.getState().sessionVersion === sessionVersion;
     const { message } = App.useApp();
     const [form] = Form.useForm<AdminSettings>();
     const [activeTab, setActiveTab] = useState<SettingsTabKey>("public");
@@ -73,118 +73,82 @@ export default function AdminSettingsPage() {
     const [editingChannelIndex, setEditingChannelIndex] = useState<number | null>(null);
     const [isChannelDrawerOpen, setIsChannelDrawerOpen] = useState(false);
     const [workflowChannelDraft, setWorkflowChannelDraft] = useState<AdminModelChannel>(emptyChannel);
-    const [testChannelIndex, setTestChannelIndex] = useState<number | null>(null);
-    const [testKeyword, setTestKeyword] = useState("");
-    const [selectedTestModels, setSelectedTestModels] = useState<string[]>([]);
-    const [testingModels, setTestingModels] = useState<string[]>([]);
-    const [testResults, setTestResults] = useState<Record<string, { status: "success" | "error"; duration?: string; message: string }>>({});
-    const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [measuringProviderIndex, setMeasuringProviderIndex] = useState<number | null>(null);
+    const [localStorageBytes, setLocalStorageBytes] = useState<number | null>(null);
     const [modelCosts, setModelCosts] = useState<AdminModelCost[]>([]);
-    const [knownModels, setKnownModels] = useState<string[]>([]);
-    const publicModels = Form.useWatch(["public", "modelChannel", "availableModels"], form) || [];
     const publicWorkflows = Form.useWatch(["public", "modelChannel", "availableWorkflows"], form) || [];
     const storageProviders = Form.useWatch(["private", "storage", "providers"], form) || [];
-    const channelProtocol = Form.useWatch("protocol", channelForm);
-    const channelBaseUrl = Form.useWatch("baseUrl", channelForm);
-    const modelLabel = useAutoDLWorkflowNames([...channels, { protocol: channelProtocol, baseUrl: channelBaseUrl }]);
-    const publicModelLabel = (model: string) => modelLabel(model, channels.find((channel) => channel.protocol === "autodl" && channel.models.includes(model)));
-    const channelApiKeyUrl = channelProtocol ? modelChannelApiKeyUrls[channelProtocol] : undefined;
-    const channelModels = useMemo(() => collectChannelModels(channels), [channels]);
     const channelWorkflows = useMemo(() => collectChannelWorkflows(channels), [channels]);
-    const channelTableData = useMemo(() => channels.map((channel, index) => ({ ...channel, _index: index, _rowKey: `${index}-${channel.name}-${channel.baseUrl}` })), [channels]);
+    const channelTableData = useMemo(() => channels.map((channel, index) => ({ ...channel, _index: index, _rowKey: `${index}-${channel.name}-${channel.baseUrl}` })).filter((channel) => isWorkflowProtocol(channel.protocol)), [channels]);
     const activeMode = editorMode[activeTab];
     const activeJsonText = jsonText[activeTab];
     const jsonError = activeMode === "json" ? getJsonError(activeJsonText) : "";
 
     const loadSettings = async () => {
         if (!token) return;
+        const sequence = ++loadSequence.current;
         setIsLoading(true);
         try {
             const data = normalizeSettings(await fetchAdminSettings(token));
+            if (!currentSession() || sequence !== loadSequence.current) return;
             form.setFieldsValue(data);
             setChannels(data.private.channels);
             setModelCosts(data.public.modelChannel.modelCosts);
-            setKnownModels(collectKnownModels(data));
             setJsonText({
-                public: JSON.stringify(data.public, null, 2),
-                private: JSON.stringify(data.private, null, 2),
+                public: JSON.stringify(settingsEditorValue(data, "public"), null, 2),
+                private: JSON.stringify(settingsEditorValue(data, "private"), null, 2),
             });
         } catch (error) {
+            if (!currentSession() || sequence !== loadSequence.current) return;
             message.error(error instanceof Error ? error.message : "读取设置失败");
         } finally {
-            setIsLoading(false);
+            if (currentSession() && sequence === loadSequence.current) setIsLoading(false);
         }
     };
 
     useEffect(() => {
-        void loadSettings();
-    }, [token]);
-
+        mounted.current = true;
+        return () => { mounted.current = false; loadSequence.current++; };
+    }, []);
     useEffect(() => {
-        if (!token) return;
-        const url = new URL(window.location.href);
-        const flow = url.searchParams.get("tokendance_oauth");
-        const storageKey = flow ? `tokendance:oauth-result:${flow}` : "";
-        const raw = storageKey ? sessionStorage.getItem(storageKey) : null;
-        if (!raw) return;
-
-        try {
-            const result = JSON.parse(raw) as {
-                key?: string;
-                draft?: Partial<AdminModelChannel>;
-                editingChannelIndex?: number | null;
-            };
-            if (!result.key || !result.draft) throw new Error("TokenDance 授权结果不完整");
-
-            const channel = normalizeChannel({ ...result.draft, apiKey: result.key });
-            setActiveTab("private");
-            setEditingChannelIndex(typeof result.editingChannelIndex === "number" ? result.editingChannelIndex : null);
-            channelForm.setFieldsValue(channel);
-            setWorkflowChannelDraft(channel);
-            setIsChannelDrawerOpen(true);
-            rememberModels(channel.models);
-            message.success("TokenDance 登录成功，API Key 已填入");
-        } catch (error) {
-            message.error(error instanceof Error ? error.message : "TokenDance 授权结果读取失败");
-        } finally {
-            sessionStorage.removeItem(storageKey);
-            url.searchParams.delete("tokendance_oauth");
-            window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
-        }
-    }, [channelForm, message, token]);
+        form.resetFields(); channelForm.resetFields(); setChannels([]); setModelCosts([]); setJsonText({ public: "", private: "" });
+        setIsChannelDrawerOpen(false); setWorkflowChannelDraft(emptyChannel); setIsSaving(false); saving.current = false;
+        void loadSettings();
+    }, [token, sessionVersion]);
 
     const changeTab = (nextTab: SettingsTabKey) => {
         setActiveTab(nextTab);
     };
 
     const saveSettings = async () => {
-        if (!token) return;
+        if (!token || saving.current || isLoading) return;
         const values = await collectSettings(form, editorMode, jsonText, message);
         if (!values) {
             return;
         }
+        if (!currentSession() || saving.current) return;
+        saving.current = true;
         setIsSaving(true);
         try {
             const saved = normalizeSettings(await saveAdminSettings(token, values));
+            if (!currentSession()) return;
             clearImageStorageConfigCache();
             clearMediaStorageConfigCache();
             const merged = mergeChannelApiKeys(values.private.channels, saved);
             form.setFieldsValue(merged);
             setChannels(merged.private.channels);
             setModelCosts(merged.public.modelChannel.modelCosts);
-            rememberKnownModels(merged);
             setJsonText({
-                public: JSON.stringify(merged.public, null, 2),
-                private: JSON.stringify(merged.private, null, 2),
+                public: JSON.stringify(settingsEditorValue(merged, "public"), null, 2),
+                private: JSON.stringify(settingsEditorValue(merged, "private"), null, 2),
             });
             message.success("已保存");
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "保存失败");
+            if (currentSession()) message.error(error instanceof Error ? error.message : "保存失败");
         } finally {
-            setIsSaving(false);
+            if (currentSession()) { saving.current = false; setIsSaving(false); }
         }
     };
 
@@ -192,12 +156,12 @@ export default function AdminSettingsPage() {
         if (nextMode === "json") {
             setJsonText((current) => ({
                 ...current,
-                [tab]: JSON.stringify(tab === "public" ? normalizePublicSetting(form.getFieldValue(["public"]) as Partial<AdminSettings["public"]>) : normalizePrivateSetting(form.getFieldValue(["private"]) as Partial<AdminSettings["private"]>), null, 2),
+                [tab]: JSON.stringify(settingsEditorValue(normalizeSettings(form.getFieldsValue(true)), tab), null, 2),
             }));
             setEditorMode((current) => ({ ...current, [tab]: nextMode }));
             return;
         }
-        const parsed = parseTabJson(tab, jsonText[tab]);
+        const parsed = parseTabJson(tab, jsonText[tab], normalizeSettings(form.getFieldsValue(true)));
         if (!parsed) {
             message.error("JSON 格式不正确");
             return;
@@ -205,12 +169,11 @@ export default function AdminSettingsPage() {
         form.setFieldsValue({ [tab]: parsed } as Partial<AdminSettings>);
         if (tab === "private") setChannels((parsed as AdminSettings["private"]).channels);
         if (tab === "public") setModelCosts((parsed as AdminSettings["public"]).modelChannel.modelCosts);
-        rememberKnownModels({ ...normalizeSettings(form.getFieldsValue(true) as AdminSettings), [tab]: parsed });
         setEditorMode((current) => ({ ...current, [tab]: nextMode }));
     };
 
     const formatJson = (tab: SettingsTabKey) => {
-        const parsed = parseTabJson(tab, jsonText[tab]);
+        const parsed = parseTabJson(tab, jsonText[tab], normalizeSettings(form.getFieldsValue(true)));
         if (!parsed) {
             message.error("JSON 格式不正确");
             return;
@@ -218,7 +181,7 @@ export default function AdminSettingsPage() {
         if (tab === "public") setModelCosts((parsed as AdminSettings["public"]).modelChannel.modelCosts);
         setJsonText((current) => ({
             ...current,
-            [tab]: JSON.stringify(parsed, null, 2),
+            [tab]: JSON.stringify(settingsEditorValue({ ...normalizeSettings(form.getFieldsValue(true)), [tab]: parsed }, tab), null, 2),
         }));
     };
 
@@ -228,155 +191,85 @@ export default function AdminSettingsPage() {
         const channel = index === null ? emptyChannel : normalizeChannel(channels[index]);
         channelForm.setFieldsValue(channel);
         setWorkflowChannelDraft(channel);
-        rememberModels(channel.models);
     };
 
     const closeChannelDrawer = () => {
+        if (saving.current) return;
         setIsChannelDrawerOpen(false);
         setEditingChannelIndex(null);
         channelForm.resetFields();
     };
 
-    const loginTokenDance = () => {
-        void startTokenDanceOAuth({
-            target: "admin",
-            draft: channelForm.getFieldsValue(true) as unknown as Record<string, unknown>,
-            editingChannelIndex,
-        }).catch((error) => message.error(error instanceof Error ? error.message : "TokenDance 登录失败"));
-    };
-
     const saveChannel = async () => {
-        const values = await channelForm.validateFields();
-        const channel = normalizeChannel(isWorkflowProtocol(values.protocol) ? { ...workflowChannelDraft, ...channelForm.getFieldsValue(true), ...values } : { ...values, modelCapabilities: channelForm.getFieldValue("modelCapabilities"), parameterTranslation: channelForm.getFieldValue("parameterTranslation") });
-        if (channel.protocol === "runninghub" && (!channel.baseUrl.trim() || (!channel.apiKey.trim() && editingChannelIndex === null))) {
-            message.error("请填写 RunningHub Base URL 和积分 API Key");
-            return;
-        }
-        rememberModels(channel.models);
-        const nextChannels = [...channels];
-        if (editingChannelIndex === null) nextChannels.push(channel);
-        else nextChannels[editingChannelIndex] = channel;
-        await persistChannels(nextChannels);
-        closeChannelDrawer();
-    };
-
-    const fetchChannelModelList = async () => {
-        if (!token) return;
-        const channel = channelForm.getFieldsValue();
-        if (!channel?.baseUrl) {
-            message.warning("请先填写接口地址");
-            return;
-        }
-        if (editingChannelIndex === null && !channel?.apiKey) {
-            message.warning("请先填写 API Key");
-            return;
-        }
-        return fetchChannelModels(token, { index: editingChannelIndex ?? undefined, channel: normalizeChannel(channel) });
-    };
-
-    const openChannelModelSelector = () => setIsModelSelectorOpen(true);
-
-    const closeChannelModelSelector = () => setIsModelSelectorOpen(false);
-
-    const confirmChannelModelSelector = (models: string[], modelCapabilities: ModelCapabilities, parameterTranslation: string) => {
-        channelForm.setFieldsValue({ models, modelCapabilities, parameterTranslation });
-        rememberModels(models);
-        closeChannelModelSelector();
-    };
-
-    function rememberModels(models: string[]) {
-        setKnownModels((current) => uniqueModels([...current, ...models]));
-    }
-
-    function rememberKnownModels(settings: AdminSettings) {
-        rememberModels(collectKnownModels(settings));
-    }
-
-    const openTestDialog = (index: number) => {
-        const channel = normalizeChannel(channels[index]);
-        if (!channel.baseUrl || channel.models.length === 0) {
-            message.warning("请先填写接口地址和至少一个模型");
-            return;
-        }
-        setTestChannelIndex(index);
-        setTestKeyword("");
-        setSelectedTestModels([]);
-        setTestingModels([]);
-        setTestResults({});
-    };
-
-    const closeTestDialog = () => {
-        setTestChannelIndex(null);
-        setTestKeyword("");
-        setSelectedTestModels([]);
-        setTestingModels([]);
-        setTestResults({});
-    };
-
-    const testModelOnline = async (model: string) => {
-        if (testChannelIndex === null) return;
-        if (!token) return;
-        const channel = normalizeChannel(channels[testChannelIndex]);
-        setTestingModels((current) => [...current, model]);
         try {
-            const startedAt = performance.now();
-            const result = await testChannelModel(token, { index: testChannelIndex, channel, model });
-            setTestResults((current) => ({ ...current, [model]: { status: "success", duration: `${((performance.now() - startedAt) / 1000).toFixed(2)}s`, message: result } }));
+            const values = await channelForm.validateFields();
+            if (!currentSession() || saving.current) return;
+            const channel = normalizeChannel({ ...workflowChannelDraft, ...channelForm.getFieldsValue(true), ...values });
+            if (!isWorkflowProtocol(channel.protocol)) return;
+            if (channel.protocol === "runninghub" && (!channel.baseUrl.trim() || (!channel.apiKey.trim() && editingChannelIndex === null))) {
+                message.error("请填写 RunningHub Base URL 和积分 API Key");
+                return;
+            }
+            const nextChannels = [...channels];
+            if (editingChannelIndex === null) nextChannels.push(channel);
+            else nextChannels[editingChannelIndex] = channel;
+            await persistChannels(nextChannels);
+            if (currentSession()) closeChannelDrawer();
         } catch (error) {
-            setTestResults((current) => ({ ...current, [model]: { status: "error", message: error instanceof Error ? error.message : "测试失败" } }));
-        } finally {
-            setTestingModels((current) => current.filter((item) => item !== model));
+            if (currentSession() && !(error && typeof error === "object" && "errorFields" in error)) message.error(error instanceof Error ? error.message : "保存工作流渠道失败");
         }
     };
-
-    const batchTestModels = async () => {
-        for (const model of selectedTestModels) {
-            await testModelOnline(model);
-        }
-    };
-
-    const testChannel = testChannelIndex === null ? null : normalizeChannel(channels[testChannelIndex]);
-    const testModels = (testChannel?.models || []).filter((model) => `${model} ${modelLabel(model, testChannel)}`.toLowerCase().includes(testKeyword.trim().toLowerCase()));
 
     async function persistChannels(nextChannels: AdminModelChannel[]) {
         if (!token) throw new Error("请先登录");
+        if (saving.current) throw new Error("正在保存，请稍后操作");
+        saving.current = true; setIsSaving(true);
+        try {
         const values = normalizeSettings(form.getFieldsValue(true) as AdminSettings);
-        const nextChannelModels = collectChannelModels(nextChannels);
         const nextChannelWorkflows = collectChannelWorkflows(nextChannels);
         const nextSettings = normalizeSettings({
             ...values,
-            public: { ...values.public, modelChannel: { ...values.public.modelChannel, availableModels: filterModels(values.public.modelChannel.availableModels, nextChannelModels), availableWorkflows: filterModels(values.public.modelChannel.availableWorkflows, nextChannelWorkflows.map((item) => item.value)) } },
+            public: { ...values.public, modelChannel: { ...values.public.modelChannel, availableWorkflows: filterModels(values.public.modelChannel.availableWorkflows, nextChannelWorkflows.map((item) => item.value)) } },
             private: { ...values.private, channels: nextChannels },
         });
         const saved = normalizeSettings(await saveAdminSettings(token, nextSettings));
+        if (!currentSession()) return;
         clearImageStorageConfigCache();
         clearMediaStorageConfigCache();
         const merged = mergeChannelApiKeys(nextChannels, saved);
         setChannels(merged.private.channels);
         setModelCosts(merged.public.modelChannel.modelCosts);
-        rememberKnownModels(merged);
         form.setFieldsValue(merged);
         setJsonText({
-            public: JSON.stringify(merged.public, null, 2),
-            private: JSON.stringify(merged.private, null, 2),
+            public: JSON.stringify(settingsEditorValue(merged, "public"), null, 2),
+            private: JSON.stringify(settingsEditorValue(merged, "private"), null, 2),
         });
         message.success("已保存");
+        } finally { if (currentSession()) { saving.current = false; setIsSaving(false); } }
     }
 
     async function measureStorageProviderAt(index: number) {
         if (!token) return;
-        const provider = normalizeStorageProvider(form.getFieldValue(["private", "storage", "providers", index]));
         setMeasuringProviderIndex(index);
         try {
-            const result = await measureAdminStorageProvider(token, { index, provider });
-            const next = normalizeSettings(await fetchAdminSettings(token));
-            form.setFieldsValue(next);
-            setJsonText({ public: JSON.stringify(next.public, null, 2), private: JSON.stringify(next.private, null, 2) });
-            message.success(`容量统计完成：${formatStorageBytes(result.bytes)}${result.overLimit ? "，已达到上限并禁用" : ""}`);
+            const result = await measureAdminStorageProvider(token, { index });
+            if (!currentSession()) return;
+            if (index === -1) {
+                setLocalStorageBytes(result.bytes);
+                message.success(`服务器本地文件占用 ${formatStorageBytes(result.bytes)}`);
+                return;
+            }
+            for (const [key, value] of Object.entries({ capacityBytes: result.bytes, capacityCheckedAt: result.checkedAt, capacityExceeded: result.overLimit })) {
+                form.setFieldValue(["private", "storage", "providers", index, key as keyof AdminStorageProvider], value);
+            }
+            if (result.overLimit) form.setFieldValue(["private", "storage", "providers", index, "enabled"], false);
+            const next = normalizeSettings(form.getFieldsValue(true) as AdminSettings);
+            setJsonText({ public: JSON.stringify(settingsEditorValue(next, "public"), null, 2), private: JSON.stringify(settingsEditorValue(next, "private"), null, 2) });
+            message.success(`已按保存的配置统计容量：${formatStorageBytes(result.bytes)}${result.overLimit ? "，已达到上限并禁用" : ""}`);
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "容量统计失败");
+            if (currentSession()) message.error(error instanceof Error ? error.message : "容量统计失败");
         } finally {
-            setMeasuringProviderIndex(null);
+            if (currentSession()) setMeasuringProviderIndex(null);
         }
     }
 
@@ -394,13 +287,20 @@ export default function AdminSettingsPage() {
                             ]}
                         />
                         <Space>
-                            <Button icon={<ReloadOutlined />} loading={isLoading} onClick={() => void loadSettings()}>
+                            <Button icon={<ReloadOutlined />} loading={isLoading} disabled={isSaving} onClick={() => void loadSettings()}>
                                 刷新
                             </Button>
-                            <Button type="primary" icon={<SaveOutlined />} loading={isSaving} onClick={() => void saveSettings()}>
+                            <Button type="primary" icon={<SaveOutlined />} loading={isSaving} disabled={isLoading} onClick={() => void saveSettings()}>
                                 保存设置
                             </Button>
                         </Space>
+                    </Flex>
+                </Card>
+
+                <Card size="small" title="文字、图片、视频与音频模型">
+                    <Flex align="center" justify="space-between" gap={16} wrap>
+                        <Typography.Text type="secondary">渠道密钥、模型能力、价格、发布及默认模型统一在「模型接入」管理。本页保留系统提示词、账号、存储和工作流配置。</Typography.Text>
+                        <Button href="/admin/model-gateway">打开模型接入</Button>
                     </Flex>
                 </Card>
 
@@ -408,6 +308,7 @@ export default function AdminSettingsPage() {
                     <Flex justify="space-between" align="center" gap={16} wrap style={{ marginBottom: 16 }}>
                         <Segmented
                             value={activeMode}
+                            disabled={isLoading || isSaving}
                             onChange={(value) => toggleMode(activeTab, value as EditorMode)}
                             options={[
                                 { label: "可视化编辑", value: "visual" },
@@ -423,7 +324,7 @@ export default function AdminSettingsPage() {
                                         JSON 格式正确
                                     </Tag>
                                 )}
-                                <Button icon={<FormatPainterOutlined />} onClick={() => formatJson(activeTab)}>
+                                <Button icon={<FormatPainterOutlined />} disabled={isLoading || isSaving} onClick={() => formatJson(activeTab)}>
                                     格式化
                                 </Button>
                             </Space>
@@ -434,34 +335,11 @@ export default function AdminSettingsPage() {
 
                     {activeTab === "public" ? (
                         activeMode === "visual" ? (
-                            <Form form={form} layout="vertical" initialValues={emptySettings} requiredMark={false}>
+                            <Form form={form} layout="vertical" initialValues={emptySettings} requiredMark={false} disabled={isLoading || isSaving}>
                                 <Row gutter={16}>
                                     <Col span={24}>
-                                        <Form.Item name={["public", "modelChannel", "availableModels"]} label="系统可用模型(请先在私有配置里配置渠道)" extra="可选项来自已启用渠道中选择的模型，最终开放哪些模型由这里勾选决定">
-                                            <Select mode="multiple" showSearch={{ optionFilterProp: ["label", "value"] }} placeholder="请选择系统可用模型" options={channelModels.map((item) => ({ label: publicModelLabel(item), value: item }))} />
-                                        </Form.Item>
                                         <Form.Item name={["public", "modelChannel", "availableWorkflows"]} label="系统可用工作流" extra="先在私有渠道启用工作流，再在这里勾选对用户开放的工作流">
                                             <Select mode="multiple" showSearch={{ optionFilterProp: ["label", "value"] }} placeholder="请选择系统可用工作流" options={channelWorkflows} />
-                                        </Form.Item>
-                                    </Col>
-                                    <Col xs={24} md={6}>
-                                        <Form.Item name={["public", "modelChannel", "defaultModel"]} label="默认模型">
-                                            <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={publicModels.map((item) => ({ label: publicModelLabel(item), value: item }))} />
-                                        </Form.Item>
-                                    </Col>
-                                    <Col xs={24} md={6}>
-                                        <Form.Item name={["public", "modelChannel", "defaultImageModel"]} label="默认图片模型">
-                                            <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={publicModels.map((item) => ({ label: publicModelLabel(item), value: item }))} />
-                                        </Form.Item>
-                                    </Col>
-                                    <Col xs={24} md={6}>
-                                        <Form.Item name={["public", "modelChannel", "defaultVideoModel"]} label="默认视频模型">
-                                            <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={publicModels.map((item) => ({ label: publicModelLabel(item), value: item }))} />
-                                        </Form.Item>
-                                    </Col>
-                                    <Col xs={24} md={6}>
-                                        <Form.Item name={["public", "modelChannel", "defaultTextModel"]} label="默认文本模型">
-                                            <Select showSearch={{ optionFilterProp: ["label", "value"] }} allowClear options={publicModels.map((item) => ({ label: publicModelLabel(item), value: item }))} />
                                         </Form.Item>
                                     </Col>
                                     <Col span={24}>
@@ -498,47 +376,36 @@ export default function AdminSettingsPage() {
                                         </Form.Item>
                                     </Col>
                                     <Col span={24}>
-                                        <Form.Item name={["public", "modelChannel", "allowCustomChannel"]} label="是否允许用户自定义渠道" extra="开启后，前端可提供用户自定义 baseUrl 直连模式" valuePropName="checked">
-                                            <Switch />
-                                        </Form.Item>
-                                    </Col>
-                                    <Col span={24}>
-                                        <Form.Item name={["public", "modelChannel", "allowUserRemoteChannel"]} label="是否允许普通用户使用云端渠道" extra="关闭后，普通用户只能使用本地直连；管理员仍可使用云端渠道" valuePropName="checked">
-                                            <Switch />
-                                        </Form.Item>
-                                    </Col>
-                                    <Col span={24}>
                                         <Form.Item name={["public", "auth", "allowRegister"]} label="是否允许用户注册" extra="关闭后隐藏注册入口，注册接口也会拒绝新用户创建" valuePropName="checked">
                                             <Switch />
                                         </Form.Item>
                                     </Col>
                                     <Col span={24}>
-                                        <Typography.Title level={5}>模型／工作流算力点</Typography.Title>
+                                        <Typography.Title level={5}>工作流算力点</Typography.Title>
                                         <Table
                                             rowKey="model"
                                             pagination={false}
                                             size="small"
                                             dataSource={[
-                                                ...publicModels.map((model) => ({ model, label: publicModelLabel(model), credits: modelCostCredits(modelCosts, model) })),
                                                 ...channels.flatMap((channel) => isWorkflowProtocol(channel.protocol) ? (channel.workflows || []).filter((entry) => entry.enabled && publicWorkflows.includes(`workflow:system:${channel.id}:${entry.kind}:${entry.workflowId}`)).map((entry) => {
                                                     const model = `workflow:system:${channel.id}:${entry.kind}:${entry.workflowId}`;
                                                     return { model, label: `${channel.name} · ${entry.title || entry.workflowId}（工作流）`, credits: modelCostCredits(modelCosts, model) };
                                                 }) : []),
                                             ]}
                                             columns={[
-                                                { title: "模型 / 工作流", dataIndex: "model", render: (_, item) => <span title={item.label}>{item.label}</span> },
+                                                { title: "工作流", dataIndex: "model", render: (_, item) => <span title={item.label}>{item.label}</span> },
                                                 {
                                                     title: (
                                                         <span className="grid leading-tight">
                                                             <span>计费单价</span>
-                                                            <span className="text-xs font-normal text-[var(--ant-color-text-secondary)]">视频模型按秒，工作流按次</span>
+                                                            <span className="text-xs font-normal text-[var(--ant-color-text-secondary)]">未配置不可调用；填 0 表示免费。工作流按次</span>
                                                         </span>
                                                     ),
                                                     dataIndex: "credits",
                                                     width: 220,
                                                     render: (_, item) => (
                                                         <Space.Compact className="!w-full">
-                                                            <InputNumber min={0} step={0.01} precision={2} className="!w-full" value={item.credits} onChange={(value) => setModelCost(form, setModelCosts, item.model, Number(value) || 0)} />
+                                                            <InputNumber min={0} step={0.01} precision={2} className="!w-full" placeholder="未配置" value={item.credits} onChange={(value) => setModelCost(form, setModelCosts, item.model, value)} />
                                                             <span className="flex h-8 items-center rounded-r-md border border-l-0 border-stone-200 bg-stone-50 px-3 text-sm text-stone-500 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300">
                                                                 点
                                                             </span>
@@ -554,6 +421,7 @@ export default function AdminSettingsPage() {
                             <div style={{ overflow: "hidden", border: "1px solid var(--ant-color-border)", borderRadius: 6 }}>
                                 <CodeMirror
                                     value={activeJsonText}
+                                    editable={!isLoading && !isSaving}
                                     height="520px"
                                     extensions={[json(), jsonEditorTheme]}
                                     basicSetup={{ foldGutter: true, lineNumbers: true, highlightActiveLine: true, highlightActiveLineGutter: true }}
@@ -564,7 +432,7 @@ export default function AdminSettingsPage() {
                             </div>
                         )
                     ) : activeMode === "visual" ? (
-                        <Form form={form} layout="vertical" initialValues={emptySettings} requiredMark={false}>
+                        <Form form={form} layout="vertical" initialValues={emptySettings} requiredMark={false} disabled={isLoading || isSaving}>
                             <Flex vertical gap={12}>
                                 <Card
                                     size="small"
@@ -609,7 +477,7 @@ export default function AdminSettingsPage() {
                                             </Form.Item>
                                         </Col>
                                         <Col xs={24} md={16}>
-                                            <Form.Item name={["private", "promptSync", "cron"]} label="Cron 表达式" extra="默认每天 0 点同步内置 GitHub 远程提示词源">
+                                            <Form.Item name={["private", "promptSync", "cron"]} label="Cron 表达式" extra="默认每天 0 点同步内置远程提示词源">
                                                 <Input placeholder="0 0 * * *" />
                                             </Form.Item>
                                         </Col>
@@ -642,8 +510,8 @@ export default function AdminSettingsPage() {
                                 <Card size="small" title="数据存储">
                                     <Row gutter={16}>
                                         <Col xs={24} md={6}>
-                                            <Form.Item label="存储模式" extra="根据对象存储配置和启用状态自动识别。">
-                                                <Input disabled value="自动识别 (动态切换)" />
+                                            <Form.Item name={["private", "storage", "mode"]} label="存储模式" extra="默认本地，切换仅影响后续上传，已有文件继续从原位置读取。">
+                                                <Select options={[{ value: "local", label: "本地存储（默认）" }, { value: "r2", label: "R2 / S3 对象存储" }]} />
                                             </Form.Item>
                                         </Col>
                                         <Col xs={24} md={6}>
@@ -652,12 +520,12 @@ export default function AdminSettingsPage() {
                                             </Form.Item>
                                         </Col>
                                         <Col xs={24} md={6}>
-                                            <Form.Item name={["private", "storage", "allowUserGlobalProvider"]} label="允许用户使用全局配置渠道" valuePropName="checked">
+                                            <Form.Item name={["private", "storage", "allowUserGlobalProvider"]} label="允许登录用户使用站点存储" valuePropName="checked">
                                                 <Switch />
                                             </Form.Item>
                                         </Col>
                                         <Col xs={24} md={6}>
-                                            <Form.Item name={["private", "storage", "autoSyncAllAssets"]} label="全部素材云端同步" extra="上传、导入及生成的图片、视频、音频自动同步到可用云存储；关闭保持原有行为" valuePropName="checked">
+                                            <Form.Item name={["private", "storage", "autoSyncAllAssets"]} label="自动保存生成与导入素材" extra="登录后按所选模式保存到服务器磁盘或 R2，匿名素材保留在浏览器本地。" valuePropName="checked">
                                                 <Switch />
                                             </Form.Item>
                                         </Col>
@@ -672,20 +540,22 @@ export default function AdminSettingsPage() {
                                             </Form.Item>
                                         </Col>
                                         <Col xs={24} md={8}>
-                                            <Form.Item name={["private", "storage", "capacityLimitBytes"]} label="容量上限(字节)" extra="默认 9GB，达到上限后会自动禁用该配置。">
+                                            <Form.Item name={["private", "storage", "capacityLimitBytes"]} label="容量上限(字节)" extra="默认 9GB。本地达到上限后拒绝新上传，R2 统计超限后停用新上传，已有文件仍可读取。">
                                                 <InputNumber min={1} className="!w-full" />
                                             </Form.Item>
                                         </Col>
                                     </Row>
+                                    <Flex align="center" gap={12} wrap className="mb-4">
+                                        <Typography.Text type="secondary">本地文件目录：data/storage（Docker 使用 data 持久化挂载）。{localStorageBytes === null ? "" : `当前占用 ${formatStorageBytes(localStorageBytes)}。`}</Typography.Text>
+                                        <Button size="small" loading={measuringProviderIndex === -1} onClick={() => void measureStorageProviderAt(-1)}>查看本地容量</Button>
+                                    </Flex>
                                     <Form.List name={["private", "storage", "providers"]}>
                                         {(fields, { add, remove }) => (
                                             <Flex vertical gap={12}>
                                                 <Button icon={<PlusOutlined />} onClick={() => add(newAdminStorageProvider("s3", storageProviders))}>
                                                     新增 S3/R2 配置
                                                 </Button>
-                                                <Button icon={<PlusOutlined />} onClick={() => add(newAdminStorageProvider("webdav", storageProviders))}>
-                                                    新增 WebDAV 配置
-                                                </Button>
+                                                <Typography.Text type="secondary">R2 配置完成并启用后再切换模式。已有文件引用的配置请保留，可关闭启用阻止新上传。公开访问域名留空时通过临时凭证读取；填写公开域名代表文件可由该域名公开访问。</Typography.Text>
                                                 {fields.map((field) => {
                                                     const provider = storageProviders[field.name] || emptyS3StorageProvider;
                                                     const isWebDAV = provider.type === "webdav";
@@ -822,8 +692,8 @@ export default function AdminSettingsPage() {
                                         )}
                                     </Form.List>
                                 </Card>
-                                <Button type="primary" icon={<PlusOutlined />} onClick={() => openChannelDrawer(null)}>
-                                    新增渠道
+                                <Button type="primary" icon={<PlusOutlined />} disabled={isLoading || isSaving} onClick={() => openChannelDrawer(null)}>
+                                    新增工作流渠道
                                 </Button>
                                 <Table
                                     rowKey="_rowKey"
@@ -832,13 +702,13 @@ export default function AdminSettingsPage() {
                                     columns={[
                                         { title: "名称", dataIndex: "name", render: (value) => value || "未命名渠道" },
                                         { title: "协议", dataIndex: "protocol", width: 96, render: (value) => <Tag>{value || "openai"}</Tag> },
-                                        { title: "状态", dataIndex: "enabled", width: 120, render: (value, item) => isWorkflowProtocol(item.protocol) ? <Tag>{`启用 ${(item.workflows || []).filter((entry) => entry.enabled).length} / ${(item.workflows || []).length} 条`}</Tag> : <Tag color={value ? "success" : "default"}>{value ? "已启用" : "已停用"}</Tag> },
+                                        { title: "状态", dataIndex: "enabled", width: 120, render: (_, item) => <Tag>{`启用 ${(item.workflows || []).filter((entry) => entry.enabled).length} / ${(item.workflows || []).length} 条`}</Tag> },
                                         {
-                                            title: "模型",
+                                            title: "工作流",
                                             dataIndex: "models",
                                             render: (value: string[], item) => (
                                                 <Typography.Text ellipsis style={{ maxWidth: 360 }}>
-                                                    {isWorkflowProtocol(item.protocol) ? (item.workflows || []).map((entry) => entry.title || entry.workflowId).join("、") || "未配置工作流" : modelSummary(value || [])}
+                                                    {(item.workflows || []).map((entry) => entry.title || entry.workflowId).join("、") || "未配置工作流"}
                                                 </Typography.Text>
                                             ),
                                         },
@@ -850,18 +720,19 @@ export default function AdminSettingsPage() {
                                             width: 220,
                                             render: (_, item) => (
                                                 <Space size={4}>
-                                                    {!isWorkflowProtocol(item.protocol) ? <Button size="small" onClick={() => openTestDialog(item._index)}>测试</Button> : null}
-                                                    <Button size="small" onClick={() => openChannelDrawer(item._index)}>
+                                                    <Button size="small" disabled={isLoading || isSaving} onClick={() => openChannelDrawer(item._index)}>
                                                         编辑
                                                     </Button>
                                                     <Button
                                                         danger
                                                         size="small"
                                                         icon={<DeleteOutlined />}
+                                                        aria-label={`删除工作流渠道 ${item.name}`}
+                                                        disabled={isLoading || isSaving}
                                                         onClick={() => {
                                                             const nextChannels = [...channels];
                                                             nextChannels.splice(item._index, 1);
-                                                            void persistChannels(nextChannels);
+                                                            void persistChannels(nextChannels).catch((error) => { if (currentSession()) message.error(error instanceof Error ? error.message : "删除工作流渠道失败"); });
                                                         }}
                                                     />
                                                 </Space>
@@ -875,6 +746,7 @@ export default function AdminSettingsPage() {
                         <div style={{ overflow: "hidden", border: "1px solid var(--ant-color-border)", borderRadius: 6 }}>
                             <CodeMirror
                                 value={activeJsonText}
+                                editable={!isLoading && !isSaving}
                                 height="520px"
                                 extensions={[json(), jsonEditorTheme]}
                                 basicSetup={{ foldGutter: true, lineNumbers: true, highlightActiveLine: true, highlightActiveLineGutter: true }}
@@ -886,21 +758,21 @@ export default function AdminSettingsPage() {
                     )}
                 </Card>
                 <Drawer
-                    title={editingChannelIndex === null ? "新增渠道" : "编辑渠道"}
+                    title={editingChannelIndex === null ? "新增工作流渠道" : "编辑工作流渠道"}
                     open={isChannelDrawerOpen}
-                    size={isWorkflowProtocol(channelProtocol) ? "75vw" : 560}
+                    size="75vw"
                     onClose={closeChannelDrawer}
                     extra={
                         <Space>
-                            <Button onClick={closeChannelDrawer}>取消</Button>
-                            <Button type="primary" disabled={isLoading} onClick={() => void saveChannel()}>
+                            <Button disabled={isSaving} onClick={closeChannelDrawer}>取消</Button>
+                            <Button type="primary" disabled={isLoading} loading={isSaving} onClick={() => void saveChannel()}>
                                 保存
                             </Button>
                         </Space>
                     }
                     destroyOnHidden
                 >
-                    <Form form={channelForm} layout="vertical" requiredMark={false} initialValues={emptyChannel}>
+                    <Form form={channelForm} layout="vertical" requiredMark={false} initialValues={emptyChannel} disabled={isLoading || isSaving}>
                         <Row gutter={16}>
                             <Col span={12}>
                                 <Form.Item name="name" label="渠道名称" rules={[{ required: true, message: "请输入渠道名称" }]}>
@@ -910,7 +782,7 @@ export default function AdminSettingsPage() {
                             <Col span={12}>
                                 <Form.Item name="protocol" label="协议">
                                     <Select
-                                        options={modelChannelProtocolOptions}
+                                        options={modelChannelProtocolOptions.filter((item) => isWorkflowProtocol(item.value))}
                                         onChange={(protocol: AdminModelChannel["protocol"]) => {
                                             channelForm.setFieldValue("baseUrl", modelChannelDefaultBaseUrls[protocol]);
                                             setWorkflowChannelDraft((current) => ({ ...current, protocol, baseUrl: modelChannelDefaultBaseUrls[protocol] }));
@@ -918,64 +790,7 @@ export default function AdminSettingsPage() {
                                     />
                                 </Form.Item>
                             </Col>
-                            {!isWorkflowProtocol(channelProtocol) ? <>
-                            <Col span={12}>
-                                <Form.Item name="weight" label="权重">
-                                    <InputNumber min={1} step={1} className="!w-full" />
-                                </Form.Item>
-                            </Col>
-                            <Col span={12}>
-                                <Form.Item name="timeout" label="请求超时（秒）" extra="用于后台代理请求、模型列表读取和渠道测试">
-                                    <InputNumber min={1} step={30} className="!w-full" />
-                                </Form.Item>
-                            </Col>
-                            <Col span={12}>
-                                <Form.Item name="enabled" label="启用" valuePropName="checked">
-                                    <Switch />
-                                </Form.Item>
-                            </Col>
-                            <Col span={24}>
-                                <Form.Item
-                                    name="baseUrl"
-                                    label={
-                                        <span className="relative inline-flex items-center">
-                                            接口地址
-                                            {channelProtocol === "tokendance" || channelApiKeyUrl ? (
-                                                <span className="absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap">
-                                                    <Button
-                                                        type="primary"
-                                                        size="small"
-                                                        href={channelProtocol === "tokendance" ? undefined : channelApiKeyUrl}
-                                                        target={channelProtocol === "tokendance" ? undefined : "_blank"}
-                                                        onClick={channelProtocol === "tokendance" ? () => void loginTokenDance() : undefined}
-                                                    >
-                                                        {channelProtocol === "tokendance" ? "登录" : "获取 API Key"}
-                                                    </Button>
-                                                </span>
-                                            ) : null}
-                                        </span>
-                                    }
-                                    rules={[{ required: true, message: "请输入接口地址" }]}
-                                >
-                                    <Input />
-                                </Form.Item>
-                            </Col>
-                            <Col span={24}>
-                                <Form.Item name="apiKey" label="API Key" rules={editingChannelIndex === null ? [{ required: true, message: "请输入 API Key" }] : []}>
-                                    <Input.Password placeholder={editingChannelIndex === null ? "" : "留空则沿用已保存的 API Key"} />
-                                </Form.Item>
-                            </Col>
-                            <Col span={24}>
-                                <Form.Item label="渠道可用模型">
-                                    <Space.Compact style={{ width: "100%" }}>
-                                        <Form.Item name="models" noStyle>
-                                            <Select mode="tags" showSearch={{ optionFilterProp: ["label", "value"] }} maxTagCount="responsive" tokenSeparators={[",", "\n"]} options={knownModels.map((model) => ({ label: modelLabel(model, { protocol: channelProtocol, baseUrl: channelBaseUrl }), value: model }))} />
-                                        </Form.Item>
-                                        <Button onClick={() => openChannelModelSelector()}>选择模型</Button>
-                                    </Space.Compact>
-                                </Form.Item>
-                            </Col>
-                            </> : <Col span={24} className="mb-3">
+                            <Col span={24} className="mb-3">
                                 <WorkflowChannelPane
                                     key={`${editingChannelIndex ?? "new"}:${workflowChannelDraft.id}:${workflowChannelDraft.protocol}`}
                                     channel={workflowChannelDraft as WorkflowChannelSettings}
@@ -999,7 +814,7 @@ export default function AdminSettingsPage() {
                                         return saved.id;
                                     }}
                                 />
-                            </Col>}
+                            </Col>
                             <Col span={24}>
                                 <Form.Item name="remark" label="备注">
                                     <Input.TextArea rows={3} />
@@ -1008,83 +823,6 @@ export default function AdminSettingsPage() {
                         </Row>
                     </Form>
                 </Drawer>
-                {isModelSelectorOpen ? (
-                    <ChannelModelSelectorModal
-                        channel={channelForm.getFieldsValue(true)}
-                        parameterTranslation={channelForm.getFieldValue("parameterTranslation") || ""}
-                        models={channelForm.getFieldValue("models") || []}
-                        onCancel={closeChannelModelSelector}
-                        onConfirm={confirmChannelModelSelector}
-                        onFetchModels={fetchChannelModelList}
-                        onModelsFetched={rememberModels}
-                    />
-                ) : null}
-                <Modal
-                    title={
-                        <Space>
-                            {testChannel?.name || "渠道"} 渠道的模型测试<Typography.Text type="secondary">共 {testChannel?.models.length || 0} 个模型</Typography.Text>
-                        </Space>
-                    }
-                    open={testChannelIndex !== null}
-                    width={920}
-                    onCancel={closeTestDialog}
-                    footer={
-                        <Space>
-                            <Button onClick={closeTestDialog}>取消</Button>
-                            <Button type="primary" disabled={!selectedTestModels.length || testingModels.length > 0} onClick={() => void batchTestModels()}>
-                                批量测试 {selectedTestModels.length} 个模型
-                            </Button>
-                        </Space>
-                    }
-                    destroyOnHidden
-                >
-                    <Flex vertical gap={12}>
-                        <Typography.Text type="secondary">测试会向选中模型发送最小测试请求，用于确认渠道是否有响应。</Typography.Text>
-                        <Input.Search placeholder="搜索模型..." allowClear value={testKeyword} onChange={(event) => setTestKeyword(event.target.value)} />
-                        <Table
-                            rowKey="model"
-                            pagination={false}
-                            scroll={{ y: 420 }}
-                            dataSource={testModels.map((model) => ({ model }))}
-                            rowSelection={{
-                                selectedRowKeys: selectedTestModels,
-                                onChange: (keys) => setSelectedTestModels(keys.map(String)),
-                            }}
-                            columns={[
-                                { title: "模型名称", dataIndex: "model", render: (value) => <Typography.Text strong title={value}>{modelLabel(value, testChannel)}</Typography.Text> },
-                                {
-                                    title: "状态",
-                                    dataIndex: "model",
-                                    width: 260,
-                                    render: (value) => {
-                                        if (testingModels.includes(value)) return <Tag icon={<LoadingOutlined className="animate-spin" />}>测试中</Tag>;
-                                        const result = testResults[value];
-                                        if (!result) return <Tag>未开始</Tag>;
-                                        return result.status === "success" ? (
-                                            <Space size={6} wrap>
-                                                <Tag color="success">成功</Tag>
-                                                <Typography.Text type="secondary">请求时长: {result.duration}</Typography.Text>
-                                                {result.message && result.message !== "ok" ? <Typography.Text type="secondary">{result.message}</Typography.Text> : null}
-                                            </Space>
-                                        ) : (
-                                            <Typography.Text type="danger">{result.message}</Typography.Text>
-                                        );
-                                    },
-                                },
-                                {
-                                    title: "操作",
-                                    key: "actions",
-                                    width: 120,
-                                    render: (_, item) => (
-                                        <Button size="small" loading={testingModels.includes(item.model)} onClick={() => void testModelOnline(item.model)}>
-                                            测试
-                                        </Button>
-                                    ),
-                                },
-                            ]}
-                        />
-                    </Flex>
-                </Modal>
             </Flex>
         </main>
     );
@@ -1103,9 +841,11 @@ function normalizeSettings(settings: Partial<AdminSettings> = {}): AdminSettings
 function normalizePublicSetting(setting: Partial<AdminSettings["public"]> = {}): AdminSettings["public"] {
     return {
         ...emptySettings.public,
+        ...setting,
         modelChannel: {
             ...emptySettings.public.modelChannel,
             ...(setting.modelChannel || {}),
+            allowCustomChannel: false,
             availableModels: setting.modelChannel?.availableModels || [],
             availableWorkflows: setting.modelChannel?.availableWorkflows || [],
             modelCosts: normalizeModelCosts(setting.modelChannel?.modelCosts || []),
@@ -1126,18 +866,19 @@ function normalizePublicSetting(setting: Partial<AdminSettings["public"]> = {}):
             },
         },
         storage: {
-            mode: setting.storage?.mode || "local_indexeddb",
+            mode: setting.storage?.mode || "local",
             allowUserProvider: setting.storage?.allowUserProvider === true,
         },
     };
 }
 
 function normalizeModelCosts(items: Partial<AdminSettings["public"]["modelChannel"]["modelCosts"][number]>[]) {
-    return items.filter((item) => item.model).map((item) => ({ model: item.model || "", credits: Math.max(0, Number(item.credits) || 0) }));
+    return items.filter((item) => item.model).map((item) => ({ ...item, model: item.model || "", credits: Math.max(0, Number(item.credits) || 0) }));
 }
 
 function normalizePrivateSetting(setting: Partial<AdminSettings["private"]> = {}): AdminSettings["private"] {
     return {
+        ...setting,
         channels: (setting.channels || []).map(normalizeChannel),
         promptSync: {
             enabled: setting.promptSync?.enabled !== false,
@@ -1158,7 +899,7 @@ function normalizePrivateSetting(setting: Partial<AdminSettings["private"]> = {}
             },
         },
         storage: {
-            mode: setting.storage?.mode || "local_indexeddb",
+            mode: setting.storage?.mode || "local",
             allowUserProvider: setting.storage?.allowUserProvider === true,
             allowUserGlobalProvider: setting.storage?.allowUserGlobalProvider === true,
             autoSyncAllAssets: setting.storage?.autoSyncAllAssets === true,
@@ -1193,12 +934,13 @@ function newAdminStorageProvider(type: AdminStorageProvider["type"], providers: 
     const template = type === "webdav" ? emptyWebDAVStorageProvider : emptyS3StorageProvider;
     return {
         ...template,
-        enabled: !providers.some((provider) => provider.enabled && provider.type !== type),
+        enabled: type !== "s3" && !providers.some((provider) => provider.enabled && provider.type !== type),
     };
 }
 
 function normalizeChannel(item: Partial<AdminModelChannel> = {}): AdminModelChannel {
     return {
+        ...item,
         id: item.id || "",
         protocol: item.protocol || "openai",
         name: item.name || "",
@@ -1220,20 +962,20 @@ function normalizeChannel(item: Partial<AdminModelChannel> = {}): AdminModelChan
 }
 
 function modelCostCredits(items: AdminSettings["public"]["modelChannel"]["modelCosts"], model: string) {
-    return items.find((item) => item.model === model)?.credits || 0;
+    return items.find((item) => item.model === model)?.credits;
 }
 
-function setModelCost(form: any, setModelCosts: (items: AdminModelCost[]) => void, model: string, credits: number) {
+function setModelCost(form: any, setModelCosts: (items: AdminModelCost[]) => void, model: string, credits: number | null) {
     const current = (form.getFieldValue(["public", "modelChannel", "modelCosts"]) || []) as AdminSettings["public"]["modelChannel"]["modelCosts"];
     const next = current.filter((item) => item.model !== model);
-    next.push({ model, credits: Math.max(0, credits) });
+    if (credits !== null) next.push({ model, credits: Math.max(0, credits) });
     form.setFieldValue(["public", "modelChannel", "modelCosts"], next);
     setModelCosts(next);
 }
 
 function mergeChannelApiKeys(currentChannels: AdminModelChannel[], saved: AdminSettings): AdminSettings {
-    const channels = saved.private.channels.map((item, index) => {
-        const source = isWorkflowProtocol(item.protocol) ? currentChannels.find((channel) => channel.id === item.id && channel.protocol === item.protocol) : currentChannels[index];
+    const channels = saved.private.channels.map((item) => {
+        const source = currentChannels.find((channel) => channel.protocol === item.protocol && ((channel.id !== "" && channel.id === item.id) || (channel.name === item.name && channel.baseUrl === item.baseUrl)));
         return { ...item, apiKey: source?.apiKey || item.apiKey, uploadApiKey: source?.uploadApiKey || item.uploadApiKey };
     });
     return {
@@ -1242,16 +984,8 @@ function mergeChannelApiKeys(currentChannels: AdminModelChannel[], saved: AdminS
     };
 }
 
-function collectChannelModels(channels: AdminModelChannel[]) {
-    return uniqueModels(channels.filter((channel) => channel.enabled && !isWorkflowProtocol(channel.protocol)).flatMap((channel) => channel.models || []));
-}
-
 function collectChannelWorkflows(channels: AdminModelChannel[]) {
     return channels.flatMap((channel) => isWorkflowProtocol(channel.protocol) ? (channel.workflows || []).filter((entry) => entry.enabled && entry.provider === channel.protocol).map((entry) => ({ label: `${channel.name} · ${entry.title || entry.workflowId}（工作流）`, value: `workflow:system:${channel.id}:${entry.kind}:${entry.workflowId}` })) : []);
-}
-
-function collectKnownModels(settings: AdminSettings) {
-    return uniqueModels([...(settings.public.modelChannel.availableModels || []), ...(settings.public.modelChannel.modelCosts || []).map((item) => item.model), ...settings.private.channels.flatMap((channel) => channel.models || [])]);
 }
 
 function uniqueModels(models: string[]) {
@@ -1261,12 +995,6 @@ function uniqueModels(models: string[]) {
 function filterModels(models: string[], options: string[]) {
     const optionSet = new Set(options);
     return uniqueModels(models).filter((model) => optionSet.has(model));
-}
-
-function modelSummary(models: string[]) {
-    if (!models.length) return "未配置模型";
-    const preview = models.slice(0, 3).join(", ");
-    return models.length > 3 ? `${models.length} 个模型：${preview}...` : preview;
 }
 
 function formatStorageBytes(bytes: number) {
@@ -1281,12 +1009,12 @@ function formatStorageBytes(bytes: number) {
     return `${value.toFixed(index === 0 ? 0 : 2)} ${units[index]}`;
 }
 
-function parseTabJson(tab: "public", value: string): AdminSettings["public"] | null;
-function parseTabJson(tab: "private", value: string): AdminSettings["private"] | null;
-function parseTabJson(tab: SettingsTabKey, value: string): AdminSettings[SettingsTabKey] | null;
-function parseTabJson(tab: SettingsTabKey, value: string): AdminSettings[SettingsTabKey] | null {
+function parseTabJson(tab: "public", value: string, current: AdminSettings): AdminSettings["public"] | null;
+function parseTabJson(tab: "private", value: string, current: AdminSettings): AdminSettings["private"] | null;
+function parseTabJson(tab: SettingsTabKey, value: string, current: AdminSettings): AdminSettings[SettingsTabKey] | null;
+function parseTabJson(tab: SettingsTabKey, value: string, current: AdminSettings): AdminSettings[SettingsTabKey] | null {
     try {
-        return tab === "public" ? normalizePublicSetting(JSON.parse(value) as Partial<AdminSettings["public"]>) : normalizePrivateSetting(JSON.parse(value) as Partial<AdminSettings["private"]>);
+        return normalizeSettings(mergeSettingsEditorValue(current, tab, JSON.parse(value)))[tab];
     } catch {
         return null;
     }
@@ -1295,7 +1023,7 @@ function parseTabJson(tab: SettingsTabKey, value: string): AdminSettings[Setting
 async function collectSettings(form: any, editorMode: Record<SettingsTabKey, EditorMode>, jsonText: Record<SettingsTabKey, string>, message: { error: (value: string) => void }) {
     const values = normalizeSettings(form.getFieldsValue(true) as AdminSettings);
     if (editorMode.public === "json") {
-        const publicSetting = parseTabJson("public", jsonText.public);
+        const publicSetting = parseTabJson("public", jsonText.public, values);
         if (!publicSetting) {
             message.error("公开配置 JSON 格式不正确");
             return null;
@@ -1303,14 +1031,13 @@ async function collectSettings(form: any, editorMode: Record<SettingsTabKey, Edi
         values.public = publicSetting;
     }
     if (editorMode.private === "json") {
-        const privateSetting = parseTabJson("private", jsonText.private);
+        const privateSetting = parseTabJson("private", jsonText.private, values);
         if (!privateSetting) {
             message.error("私有配置 JSON 格式不正确");
             return null;
         }
         values.private = privateSetting;
     }
-    values.public.modelChannel.availableModels = filterModels(values.public.modelChannel.availableModels, collectChannelModels(values.private.channels));
     values.public.modelChannel.availableWorkflows = filterModels(values.public.modelChannel.availableWorkflows, collectChannelWorkflows(values.private.channels).map((item) => item.value));
     values.public.modelChannel.systemPrompt = values.public.modelChannel.systemPrompts.image || values.public.modelChannel.systemPrompts.text || "";
     return normalizeSettings(values);

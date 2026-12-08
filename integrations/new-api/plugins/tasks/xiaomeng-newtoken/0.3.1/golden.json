@@ -1,0 +1,1486 @@
+{
+  "cases": [
+    {
+      "name": "canvas protocol uses actual host model context",
+      "hook": "protocols",
+      "args": [
+        {
+          "model": "doubao-seedance-2-0-fast-260128",
+          "body": {
+            "kind": "json",
+            "value": {
+              "model": "doubao-seedance-2-0-fast-260128",
+              "prompt": "雨后的城市街道，镜头平稳向前移动。",
+              "parameters": {
+                "resolution": "720p",
+                "ratio": "9:16",
+                "duration": 5,
+                "generateAudio": true,
+                "watermark": false
+              },
+              "inputs": [
+                {
+                  "kind": "image",
+                  "url": "https://media.example.com/reference.png",
+                  "role": "reference"
+                },
+                {
+                  "kind": "video",
+                  "url": "https://media.example.com/reference.mp4",
+                  "role": "reference_video"
+                },
+                {
+                  "kind": "audio",
+                  "url": "https://media.example.com/reference.wav",
+                  "role": "reference_audio"
+                }
+              ],
+              "billing_mode": "total_tokens"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "kind": "submit",
+        "model": "doubao-seedance-2-0-fast-260128",
+        "action": "image_to_video",
+        "requestBody": {
+          "model": "doubao-seedance-2-0-fast-260128",
+          "content": [
+            {
+              "type": "text",
+              "text": "雨后的城市街道，镜头平稳向前移动。"
+            },
+            {
+              "type": "image_url",
+              "image_url": {
+                "url": "https://media.example.com/reference.png"
+              },
+              "role": "reference_image"
+            },
+            {
+              "type": "video_url",
+              "video_url": {
+                "url": "https://media.example.com/reference.mp4"
+              },
+              "role": "reference_video"
+            },
+            {
+              "type": "audio_url",
+              "audio_url": {
+                "url": "https://media.example.com/reference.wav"
+              },
+              "role": "reference_audio"
+            }
+          ],
+          "resolution": "720p",
+          "duration": 5,
+          "ratio": "9:16",
+          "billing_mode": "total_tokens",
+          "generate_audio": true,
+          "watermark": false
+        }
+      },
+      "path": [
+        "openai_video",
+        "decodeRequest"
+      ]
+    },
+    {
+      "name": "host decodes doubao-seedance-2-0-260128",
+      "hook": "protocols",
+      "args": [
+        {
+          "model": "doubao-seedance-2-0-260128",
+          "body": {
+            "kind": "json",
+            "value": {
+              "model": "doubao-seedance-2-0-260128",
+              "prompt": "雨后的城市街道，镜头平稳向前移动。",
+              "parameters": {
+                "resolution": "720p",
+                "ratio": "9:16",
+                "duration": 5,
+                "generateAudio": true,
+                "watermark": false
+              },
+              "inputs": [],
+              "billing_mode": "total_tokens"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "kind": "submit",
+        "model": "doubao-seedance-2-0-260128",
+        "action": "text_to_video",
+        "requestBody": {
+          "model": "doubao-seedance-2-0-260128",
+          "content": [
+            {
+              "type": "text",
+              "text": "雨后的城市街道，镜头平稳向前移动。"
+            }
+          ],
+          "resolution": "720p",
+          "duration": 5,
+          "ratio": "9:16",
+          "billing_mode": "total_tokens",
+          "generate_audio": true,
+          "watermark": false
+        }
+      },
+      "path": [
+        "openai_video",
+        "decodeRequest"
+      ]
+    },
+    {
+      "name": "host decodes doubao-seedance-2-0-fast-260128",
+      "hook": "protocols",
+      "args": [
+        {
+          "model": "doubao-seedance-2-0-fast-260128",
+          "body": {
+            "kind": "json",
+            "value": {
+              "model": "doubao-seedance-2-0-fast-260128",
+              "prompt": "雨后的城市街道，镜头平稳向前移动。",
+              "parameters": {
+                "resolution": "720p",
+                "ratio": "9:16",
+                "duration": 5,
+                "generateAudio": true,
+                "watermark": false
+              },
+              "inputs": [],
+              "billing_mode": "total_tokens"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "kind": "submit",
+        "model": "doubao-seedance-2-0-fast-260128",
+        "action": "text_to_video",
+        "requestBody": {
+          "model": "doubao-seedance-2-0-fast-260128",
+          "content": [
+            {
+              "type": "text",
+              "text": "雨后的城市街道，镜头平稳向前移动。"
+            }
+          ],
+          "resolution": "720p",
+          "duration": 5,
+          "ratio": "9:16",
+          "billing_mode": "total_tokens",
+          "generate_audio": true,
+          "watermark": false
+        }
+      },
+      "path": [
+        "openai_video",
+        "decodeRequest"
+      ]
+    },
+    {
+      "name": "host decodes doubao-seedance-2-0-mini-260615",
+      "hook": "protocols",
+      "args": [
+        {
+          "model": "doubao-seedance-2-0-mini-260615",
+          "body": {
+            "kind": "json",
+            "value": {
+              "model": "doubao-seedance-2-0-mini-260615",
+              "prompt": "雨后的城市街道，镜头平稳向前移动。",
+              "parameters": {
+                "resolution": "720p",
+                "ratio": "9:16",
+                "duration": 5,
+                "generateAudio": true,
+                "watermark": false
+              },
+              "inputs": [],
+              "billing_mode": "total_tokens"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "kind": "submit",
+        "model": "doubao-seedance-2-0-mini-260615",
+        "action": "text_to_video",
+        "requestBody": {
+          "model": "doubao-seedance-2-0-mini-260615",
+          "content": [
+            {
+              "type": "text",
+              "text": "雨后的城市街道，镜头平稳向前移动。"
+            }
+          ],
+          "resolution": "720p",
+          "duration": 5,
+          "ratio": "9:16",
+          "billing_mode": "total_tokens",
+          "generate_audio": true,
+          "watermark": false
+        }
+      },
+      "path": [
+        "openai_video",
+        "decodeRequest"
+      ]
+    },
+    {
+      "name": "host decodes doubao-seedance-2-5-260628",
+      "hook": "protocols",
+      "args": [
+        {
+          "model": "doubao-seedance-2-5-260628",
+          "body": {
+            "kind": "json",
+            "value": {
+              "model": "doubao-seedance-2-5-260628",
+              "prompt": "雨后的城市街道，镜头平稳向前移动。",
+              "parameters": {
+                "resolution": "720p",
+                "ratio": "9:16",
+                "duration": 5,
+                "generateAudio": true,
+                "watermark": false
+              },
+              "inputs": [],
+              "billing_mode": "total_tokens"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "kind": "submit",
+        "model": "doubao-seedance-2-5-260628",
+        "action": "text_to_video",
+        "requestBody": {
+          "model": "doubao-seedance-2-5-260628",
+          "content": [
+            {
+              "type": "text",
+              "text": "雨后的城市街道，镜头平稳向前移动。"
+            }
+          ],
+          "resolution": "720p",
+          "duration": 5,
+          "ratio": "9:16",
+          "billing_mode": "total_tokens",
+          "generate_audio": true,
+          "watermark": false
+        }
+      },
+      "path": [
+        "openai_video",
+        "decodeRequest"
+      ]
+    },
+    {
+      "name": "native decoder has no model or mapping context yet",
+      "hook": "native",
+      "args": [
+        {
+          "method": "POST",
+          "path": "/xiaomeng-newtoken/api/v3/contents/generations/tasks",
+          "params": {},
+          "query": {},
+          "body": {
+            "kind": "json",
+            "value": {
+              "model": "doubao-seedance-2-0-fast-260128",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "雨后的城市街道，镜头平稳向前移动。"
+                },
+                {
+                  "type": "image_url",
+                  "image_url": {
+                    "url": "https://media.example.com/reference.png"
+                  },
+                  "role": "reference_image"
+                },
+                {
+                  "type": "video_url",
+                  "video_url": {
+                    "url": "https://media.example.com/reference.mp4"
+                  },
+                  "role": "reference_video"
+                },
+                {
+                  "type": "audio_url",
+                  "audio_url": {
+                    "url": "https://media.example.com/reference.wav"
+                  },
+                  "role": "reference_audio"
+                }
+              ],
+              "resolution": "720p",
+              "duration": 5,
+              "ratio": "9:16",
+              "billing_mode": "total_tokens",
+              "generate_audio": true,
+              "watermark": false
+            }
+          }
+        }
+      ],
+      "expected": {
+        "kind": "submit",
+        "model": "doubao-seedance-2-0-fast-260128",
+        "action": "image_to_video",
+        "requestBody": {
+          "model": "doubao-seedance-2-0-fast-260128",
+          "content": [
+            {
+              "type": "text",
+              "text": "雨后的城市街道，镜头平稳向前移动。"
+            },
+            {
+              "type": "image_url",
+              "image_url": {
+                "url": "https://media.example.com/reference.png"
+              },
+              "role": "reference_image"
+            },
+            {
+              "type": "video_url",
+              "video_url": {
+                "url": "https://media.example.com/reference.mp4"
+              },
+              "role": "reference_video"
+            },
+            {
+              "type": "audio_url",
+              "audio_url": {
+                "url": "https://media.example.com/reference.wav"
+              },
+              "role": "reference_audio"
+            }
+          ],
+          "resolution": "720p",
+          "duration": 5,
+          "ratio": "9:16",
+          "billing_mode": "total_tokens",
+          "generate_audio": true,
+          "watermark": false
+        }
+      },
+      "member": "createTask"
+    },
+    {
+      "name": "submit strips private mode and freezes vendor identity",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "model": "doubao-seedance-2-0-fast-260128",
+          "upstreamModel": "doubao-seedance-2-0-fast-260128",
+          "baseUrl": "https://newtoken.example.com",
+          "apiKey": "fixture-only",
+          "requestBody": {
+            "model": "doubao-seedance-2-0-fast-260128",
+            "content": [
+              {
+                "type": "text",
+                "text": "雨后的城市街道，镜头平稳向前移动。"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "https://media.example.com/reference.png"
+                },
+                "role": "reference_image"
+              },
+              {
+                "type": "video_url",
+                "video_url": {
+                  "url": "https://media.example.com/reference.mp4"
+                },
+                "role": "reference_video"
+              },
+              {
+                "type": "audio_url",
+                "audio_url": {
+                  "url": "https://media.example.com/reference.wav"
+                },
+                "role": "reference_audio"
+              }
+            ],
+            "resolution": "720p",
+            "duration": 5,
+            "ratio": "9:16",
+            "billing_mode": "total_tokens",
+            "generate_audio": true,
+            "watermark": false
+          }
+        }
+      ],
+      "expected": {
+        "url": "https://newtoken.example.com/api/v3/contents/generations/tasks",
+        "method": "POST",
+        "headers": {
+          "Accept": "application/json",
+          "Content-Type": "application/json",
+          "Authorization": "Bearer fixture-only"
+        },
+        "body": {
+          "model": "doubao-seedance-2-0-fast-260128",
+          "content": [
+            {
+              "type": "text",
+              "text": "雨后的城市街道，镜头平稳向前移动。"
+            },
+            {
+              "type": "image_url",
+              "image_url": {
+                "url": "https://media.example.com/reference.png"
+              },
+              "role": "reference_image"
+            },
+            {
+              "type": "video_url",
+              "video_url": {
+                "url": "https://media.example.com/reference.mp4"
+              },
+              "role": "reference_video"
+            },
+            {
+              "type": "audio_url",
+              "audio_url": {
+                "url": "https://media.example.com/reference.wav"
+              },
+              "role": "reference_audio"
+            }
+          ],
+          "resolution": "720p",
+          "duration": 5,
+          "ratio": "9:16",
+          "generate_audio": true,
+          "watermark": false
+        },
+        "rewriteModel": "doubao-seedance-2-0-fast-260128"
+      }
+    },
+    {
+      "name": "unsupported model mappings fail before submission",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "model": "doubao-seedance-2-0-fast-260128",
+          "upstreamModel": "different-model",
+          "baseUrl": "https://newtoken.example.com",
+          "apiKey": "fixture-only",
+          "requestBody": {
+            "model": "doubao-seedance-2-0-fast-260128",
+            "content": [
+              {
+                "type": "text",
+                "text": "雨后的城市街道，镜头平稳向前移动。"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "https://media.example.com/reference.png"
+                },
+                "role": "reference_image"
+              },
+              {
+                "type": "video_url",
+                "video_url": {
+                  "url": "https://media.example.com/reference.mp4"
+                },
+                "role": "reference_video"
+              },
+              {
+                "type": "audio_url",
+                "audio_url": {
+                  "url": "https://media.example.com/reference.wav"
+                },
+                "role": "reference_audio"
+              }
+            ],
+            "resolution": "720p",
+            "duration": 5,
+            "ratio": "9:16",
+            "billing_mode": "total_tokens",
+            "generate_audio": true,
+            "watermark": false
+          }
+        }
+      ],
+      "expectedError": "此插件不支持映射为其他上游模型"
+    },
+    {
+      "name": "submit persists private split mode",
+      "hook": "parseSubmitResponse",
+      "args": [
+        {
+          "requestBody": {
+            "model": "doubao-seedance-2-0-fast-260128",
+            "content": [
+              {
+                "type": "text",
+                "text": "雨后的城市街道，镜头平稳向前移动。"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "https://media.example.com/reference.png"
+                },
+                "role": "reference_image"
+              },
+              {
+                "type": "video_url",
+                "video_url": {
+                  "url": "https://media.example.com/reference.mp4"
+                },
+                "role": "reference_video"
+              },
+              {
+                "type": "audio_url",
+                "audio_url": {
+                  "url": "https://media.example.com/reference.wav"
+                },
+                "role": "reference_audio"
+              }
+            ],
+            "resolution": "720p",
+            "duration": 5,
+            "ratio": "9:16",
+            "billing_mode": "input_output_tokens",
+            "generate_audio": true,
+            "watermark": false
+          }
+        },
+        {
+          "statusCode": 200,
+          "headers": {},
+          "body": {
+            "id": "ultra720_fixture_001"
+          }
+        }
+      ],
+      "expected": {
+        "taskId": "ultra720_fixture_001",
+        "taskData": {
+          "id": "ultra720_fixture_001"
+        },
+        "state": {
+          "billing_mode": "input_output_tokens"
+        }
+      }
+    },
+    {
+      "name": "missing submit identity remains ambiguous",
+      "hook": "parseSubmitResponse",
+      "args": [
+        {
+          "model": "doubao-seedance-2-0-fast-260128",
+          "upstreamModel": "doubao-seedance-2-0-fast-260128",
+          "baseUrl": "https://newtoken.example.com",
+          "apiKey": "fixture-only",
+          "requestBody": {
+            "model": "doubao-seedance-2-0-fast-260128",
+            "content": [
+              {
+                "type": "text",
+                "text": "雨后的城市街道，镜头平稳向前移动。"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "https://media.example.com/reference.png"
+                },
+                "role": "reference_image"
+              },
+              {
+                "type": "video_url",
+                "video_url": {
+                  "url": "https://media.example.com/reference.mp4"
+                },
+                "role": "reference_video"
+              },
+              {
+                "type": "audio_url",
+                "audio_url": {
+                  "url": "https://media.example.com/reference.wav"
+                },
+                "role": "reference_audio"
+              }
+            ],
+            "resolution": "720p",
+            "duration": 5,
+            "ratio": "9:16",
+            "billing_mode": "total_tokens",
+            "generate_audio": true,
+            "watermark": false
+          }
+        },
+        {
+          "statusCode": 200,
+          "headers": {},
+          "body": {}
+        }
+      ],
+      "expectedError": "NewToken 未返回有效任务 ID"
+    },
+    {
+      "name": "poll uses vendor identity and private auth",
+      "hook": "buildQueryRequest",
+      "args": [
+        {
+          "taskId": "ultra720_fixture_001",
+          "state": {
+            "billing_mode": "total_tokens"
+          },
+          "baseUrl": "https://newtoken.example.com",
+          "apiKey": "fixture-only"
+        }
+      ],
+      "expected": {
+        "url": "https://newtoken.example.com/api/v3/contents/generations/tasks/ultra720_fixture_001",
+        "method": "GET",
+        "headers": {
+          "Accept": "application/json",
+          "Content-Type": "application/json",
+          "Authorization": "Bearer fixture-only"
+        }
+      }
+    },
+    {
+      "name": "total reservation is not final usage",
+      "hook": "extractUsage",
+      "args": [
+        {
+          "model": "doubao-seedance-2-0-fast-260128",
+          "upstreamModel": "doubao-seedance-2-0-fast-260128",
+          "baseUrl": "https://newtoken.example.com",
+          "apiKey": "fixture-only",
+          "requestBody": {
+            "model": "doubao-seedance-2-0-fast-260128",
+            "content": [
+              {
+                "type": "text",
+                "text": "雨后的城市街道，镜头平稳向前移动。"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "https://media.example.com/reference.png"
+                },
+                "role": "reference_image"
+              },
+              {
+                "type": "video_url",
+                "video_url": {
+                  "url": "https://media.example.com/reference.mp4"
+                },
+                "role": "reference_video"
+              },
+              {
+                "type": "audio_url",
+                "audio_url": {
+                  "url": "https://media.example.com/reference.wav"
+                },
+                "role": "reference_audio"
+              }
+            ],
+            "resolution": "720p",
+            "duration": 5,
+            "ratio": "9:16",
+            "billing_mode": "total_tokens",
+            "generate_audio": true,
+            "watermark": false
+          }
+        }
+      ],
+      "expected": {
+        "billing_mode": "total_tokens",
+        "tokens": 500000,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "resolution": "720p",
+        "video_input": "video"
+      }
+    },
+    {
+      "name": "split reservation keeps separate units",
+      "hook": "extractUsage",
+      "args": [
+        {
+          "model": "doubao-seedance-2-0-fast-260128",
+          "upstreamModel": "doubao-seedance-2-0-fast-260128",
+          "baseUrl": "https://newtoken.example.com",
+          "apiKey": "fixture-only",
+          "requestBody": {
+            "model": "doubao-seedance-2-0-fast-260128",
+            "content": [
+              {
+                "type": "text",
+                "text": "雨后的城市街道，镜头平稳向前移动。"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "https://media.example.com/reference.png"
+                },
+                "role": "reference_image"
+              },
+              {
+                "type": "video_url",
+                "video_url": {
+                  "url": "https://media.example.com/reference.mp4"
+                },
+                "role": "reference_video"
+              },
+              {
+                "type": "audio_url",
+                "audio_url": {
+                  "url": "https://media.example.com/reference.wav"
+                },
+                "role": "reference_audio"
+              }
+            ],
+            "resolution": "720p",
+            "duration": 5,
+            "ratio": "9:16",
+            "billing_mode": "input_output_tokens",
+            "generate_audio": true,
+            "watermark": false
+          }
+        }
+      ],
+      "expected": {
+        "billing_mode": "input_output_tokens",
+        "tokens": 0,
+        "input_tokens": 250000,
+        "output_tokens": 250000,
+        "resolution": "720p",
+        "video_input": "video"
+      }
+    },
+    {
+      "name": "legacy ratios are not token multipliers",
+      "hook": "extractUsage",
+      "args": [
+        {
+          "model": "doubao-seedance-2-0-fast-260128",
+          "upstreamModel": "doubao-seedance-2-0-fast-260128",
+          "baseUrl": "https://newtoken.example.com",
+          "apiKey": "fixture-only",
+          "requestBody": {
+            "model": "doubao-seedance-2-0-fast-260128",
+            "content": [
+              {
+                "type": "text",
+                "text": "雨后的城市街道，镜头平稳向前移动。"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "https://media.example.com/reference.png"
+                },
+                "role": "reference_image"
+              },
+              {
+                "type": "video_url",
+                "video_url": {
+                  "url": "https://media.example.com/reference.mp4"
+                },
+                "role": "reference_video"
+              },
+              {
+                "type": "audio_url",
+                "audio_url": {
+                  "url": "https://media.example.com/reference.wav"
+                },
+                "role": "reference_audio"
+              }
+            ],
+            "resolution": "720p",
+            "duration": 5,
+            "ratio": "9:16",
+            "billing_mode": "total_tokens",
+            "generate_audio": true,
+            "watermark": false
+          },
+          "usagePurpose": "billing_ratios"
+        }
+      ],
+      "expected": null
+    },
+    {
+      "name": "successful total usage settles",
+      "hook": "parseTaskResult",
+      "args": [
+        {
+          "taskId": "ultra720_fixture_001",
+          "state": {
+            "billing_mode": "total_tokens"
+          }
+        },
+        {
+          "id": "ultra720_fixture_001",
+          "doubao-id": "cgt-private-fixture",
+          "model": "doubao-seedance-2-0-fast-260128",
+          "status": "succeeded",
+          "content": {
+            "video_url": "https://media.example.com/result.mp4"
+          },
+          "resolution": "720p",
+          "duration": 6,
+          "ratio": "9:16",
+          "usage": {
+            "completion_tokens": 90000,
+            "total_tokens": 93366
+          }
+        },
+        {
+          "status": 200,
+          "headers": {}
+        }
+      ],
+      "expected": {
+        "status": "SUCCESS",
+        "progress": "100%",
+        "url": "https://media.example.com/result.mp4",
+        "totalTokens": 93366
+      }
+    },
+    {
+      "name": "missing final usage remains pending",
+      "hook": "parseTaskResult",
+      "args": [
+        {
+          "taskId": "ultra720_fixture_001",
+          "state": {
+            "billing_mode": "total_tokens"
+          }
+        },
+        {
+          "id": "ultra720_fixture_001",
+          "doubao-id": "cgt-private-fixture",
+          "model": "doubao-seedance-2-0-fast-260128",
+          "status": "succeeded",
+          "content": {
+            "video_url": "https://media.example.com/result.mp4"
+          },
+          "resolution": "720p",
+          "duration": 6,
+          "ratio": "9:16",
+          "usage": null
+        }
+      ],
+      "expected": {
+        "status": "IN_PROGRESS",
+        "progress": "99%",
+        "reason": "生成成功，等待有效 usage.total_tokens"
+      }
+    },
+    {
+      "name": "missing video URL remains pending",
+      "hook": "parseTaskResult",
+      "args": [
+        {
+          "taskId": "ultra720_fixture_001",
+          "state": {
+            "billing_mode": "total_tokens"
+          }
+        },
+        {
+          "id": "ultra720_fixture_001",
+          "doubao-id": "cgt-private-fixture",
+          "model": "doubao-seedance-2-0-fast-260128",
+          "status": "succeeded",
+          "content": {},
+          "resolution": "720p",
+          "duration": 6,
+          "ratio": "9:16",
+          "usage": {
+            "completion_tokens": 90000,
+            "total_tokens": 93366
+          }
+        }
+      ],
+      "expected": {
+        "status": "IN_PROGRESS",
+        "progress": "99%",
+        "reason": "生成成功，等待结果地址"
+      }
+    },
+    {
+      "name": "split final facts use persisted mode",
+      "hook": "extractUsageOnComplete",
+      "args": [
+        {
+          "state": {
+            "billing_mode": "input_output_tokens"
+          }
+        },
+        {
+          "status": "SUCCESS"
+        },
+        {
+          "id": "fixture_split_001",
+          "model": "doubao-seedance-2-0-fast-260128",
+          "status": "succeeded",
+          "content": {
+            "video_url": "https://media.example.com/generated.mp4"
+          },
+          "usage": {
+            "input_tokens": 100000,
+            "output_tokens": 200000,
+            "total_tokens": 300000
+          }
+        }
+      ],
+      "expected": {
+        "billing_mode": "input_output_tokens",
+        "tokens": 0,
+        "input_tokens": 100000,
+        "output_tokens": 200000
+      }
+    },
+    {
+      "name": "missing frozen mode cannot settle",
+      "hook": "extractUsageOnComplete",
+      "args": [
+        {},
+        {
+          "status": "SUCCESS"
+        },
+        {
+          "id": "ultra720_fixture_001",
+          "doubao-id": "cgt-private-fixture",
+          "model": "doubao-seedance-2-0-fast-260128",
+          "status": "succeeded",
+          "content": {
+            "video_url": "https://media.example.com/result.mp4"
+          },
+          "resolution": "720p",
+          "duration": 6,
+          "ratio": "9:16",
+          "usage": {
+            "completion_tokens": 90000,
+            "total_tokens": 93366
+          }
+        }
+      ],
+      "expectedError": "任务缺少已锁定的计费模式"
+    },
+    {
+      "name": "inconsistent split facts cannot settle",
+      "hook": "extractUsageOnComplete",
+      "args": [
+        {
+          "state": {
+            "billing_mode": "input_output_tokens"
+          }
+        },
+        {
+          "status": "SUCCESS"
+        },
+        {
+          "id": "ultra720_fixture_001",
+          "doubao-id": "cgt-private-fixture",
+          "model": "doubao-seedance-2-0-fast-260128",
+          "status": "succeeded",
+          "content": {
+            "video_url": "https://media.example.com/result.mp4"
+          },
+          "resolution": "720p",
+          "duration": 6,
+          "ratio": "9:16",
+          "usage": {
+            "input_tokens": 1,
+            "output_tokens": 2,
+            "total_tokens": 4
+          }
+        }
+      ],
+      "expectedError": "实际计费用量缺失或不一致"
+    },
+    {
+      "name": "settled legacy producer exposes video artifact",
+      "hook": "listArtifacts",
+      "args": [
+        {
+          "taskId": "public-task",
+          "status": "SUCCESS",
+          "producerVersion": "0.3.0",
+          "data": {
+            "id": "ultra720_fixture_001",
+            "doubao-id": "cgt-private-fixture",
+            "model": "doubao-seedance-2-0-fast-260128",
+            "status": "succeeded",
+            "content": {
+              "video_url": "https://media.example.com/result.mp4"
+            },
+            "resolution": "720p",
+            "duration": 6,
+            "ratio": "9:16",
+            "usage": {
+              "completion_tokens": 90000,
+              "total_tokens": 93366
+            }
+          }
+        }
+      ],
+      "expected": [
+        {
+          "key": "video",
+          "type": "video"
+        }
+      ]
+    },
+    {
+      "name": "pending usage is not a host downloadable artifact",
+      "hook": "listArtifacts",
+      "args": [
+        {
+          "taskId": "public-task",
+          "status": "IN_PROGRESS",
+          "data": {
+            "id": "ultra720_fixture_001",
+            "doubao-id": "cgt-private-fixture",
+            "model": "doubao-seedance-2-0-fast-260128",
+            "status": "succeeded",
+            "content": {
+              "video_url": "https://media.example.com/result.mp4"
+            },
+            "resolution": "720p",
+            "duration": 6,
+            "ratio": "9:16",
+            "usage": {
+              "completion_tokens": 90000,
+              "total_tokens": 93366
+            }
+          }
+        }
+      ],
+      "expected": []
+    },
+    {
+      "name": "missing URL has no artifact",
+      "hook": "listArtifacts",
+      "args": [
+        {
+          "status": "SUCCESS",
+          "data": {
+            "id": "ultra720_fixture_001",
+            "doubao-id": "cgt-private-fixture",
+            "model": "doubao-seedance-2-0-fast-260128",
+            "status": "succeeded",
+            "content": {},
+            "resolution": "720p",
+            "duration": 6,
+            "ratio": "9:16",
+            "usage": {
+              "completion_tokens": 90000,
+              "total_tokens": 93366
+            }
+          }
+        }
+      ],
+      "expected": []
+    },
+    {
+      "name": "GET content uses actual context without model fields or credentials",
+      "hook": "buildContentRequest",
+      "args": [
+        {
+          "artifactKey": "video",
+          "upstreamTaskId": "ultra720_fixture_001",
+          "data": {
+            "id": "ultra720_fixture_001",
+            "doubao-id": "cgt-private-fixture",
+            "model": "doubao-seedance-2-0-fast-260128",
+            "status": "succeeded",
+            "content": {
+              "video_url": "https://media.example.com/result.mp4"
+            },
+            "resolution": "720p",
+            "duration": 6,
+            "ratio": "9:16",
+            "usage": {
+              "completion_tokens": 90000,
+              "total_tokens": 93366
+            }
+          },
+          "apiKey": "private-channel-fixture",
+          "authHeader": "Bearer private-channel-fixture",
+          "clientRequest": {
+            "method": "GET",
+            "headers": {
+              "Range": "bytes=0-9",
+              "Authorization": "Bearer private-browser-fixture"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "url": "https://media.example.com/result.mp4",
+        "method": "GET",
+        "credentialless": true
+      }
+    },
+    {
+      "name": "HEAD content remains credentialless",
+      "hook": "buildContentRequest",
+      "args": [
+        {
+          "artifactKey": "video",
+          "upstreamTaskId": "ultra720_fixture_001",
+          "data": {
+            "id": "ultra720_fixture_001",
+            "doubao-id": "cgt-private-fixture",
+            "model": "doubao-seedance-2-0-fast-260128",
+            "status": "succeeded",
+            "content": {
+              "video_url": "https://media.example.com/result.mp4"
+            },
+            "resolution": "720p",
+            "duration": 6,
+            "ratio": "9:16",
+            "usage": {
+              "completion_tokens": 90000,
+              "total_tokens": 93366
+            }
+          },
+          "apiKey": "private-channel-fixture",
+          "authHeader": "Bearer private-channel-fixture",
+          "clientRequest": {
+            "method": "HEAD",
+            "headers": {}
+          }
+        }
+      ],
+      "expected": {
+        "url": "https://media.example.com/result.mp4",
+        "method": "HEAD",
+        "credentialless": true
+      }
+    },
+    {
+      "name": "wrong task cannot expose content",
+      "hook": "buildContentRequest",
+      "args": [
+        {
+          "artifactKey": "video",
+          "upstreamTaskId": "other-task",
+          "data": {
+            "id": "ultra720_fixture_001",
+            "doubao-id": "cgt-private-fixture",
+            "model": "doubao-seedance-2-0-fast-260128",
+            "status": "succeeded",
+            "content": {
+              "video_url": "https://media.example.com/result.mp4"
+            },
+            "resolution": "720p",
+            "duration": 6,
+            "ratio": "9:16",
+            "usage": {
+              "completion_tokens": 90000,
+              "total_tokens": 93366
+            }
+          },
+          "apiKey": "private-channel-fixture",
+          "authHeader": "Bearer private-channel-fixture",
+          "clientRequest": {
+            "method": "GET",
+            "headers": {
+              "Range": "bytes=0-9",
+              "Authorization": "Bearer private-browser-fixture"
+            }
+          }
+        }
+      ],
+      "expectedError": "成品任务 ID 与当前任务不一致"
+    },
+    {
+      "name": "unknown artifact cannot expose content",
+      "hook": "buildContentRequest",
+      "args": [
+        {
+          "artifactKey": "audio",
+          "upstreamTaskId": "ultra720_fixture_001",
+          "data": {
+            "id": "ultra720_fixture_001",
+            "doubao-id": "cgt-private-fixture",
+            "model": "doubao-seedance-2-0-fast-260128",
+            "status": "succeeded",
+            "content": {
+              "video_url": "https://media.example.com/result.mp4"
+            },
+            "resolution": "720p",
+            "duration": 6,
+            "ratio": "9:16",
+            "usage": {
+              "completion_tokens": 90000,
+              "total_tokens": 93366
+            }
+          },
+          "apiKey": "private-channel-fixture",
+          "authHeader": "Bearer private-channel-fixture",
+          "clientRequest": {
+            "method": "GET",
+            "headers": {
+              "Range": "bytes=0-9",
+              "Authorization": "Bearer private-browser-fixture"
+            }
+          }
+        }
+      ],
+      "expectedError": "artifact_not_found"
+    },
+    {
+      "name": "content does not POST to vendor CDN",
+      "hook": "buildContentRequest",
+      "args": [
+        {
+          "artifactKey": "video",
+          "upstreamTaskId": "ultra720_fixture_001",
+          "data": {
+            "id": "ultra720_fixture_001",
+            "doubao-id": "cgt-private-fixture",
+            "model": "doubao-seedance-2-0-fast-260128",
+            "status": "succeeded",
+            "content": {
+              "video_url": "https://media.example.com/result.mp4"
+            },
+            "resolution": "720p",
+            "duration": 6,
+            "ratio": "9:16",
+            "usage": {
+              "completion_tokens": 90000,
+              "total_tokens": 93366
+            }
+          },
+          "apiKey": "private-channel-fixture",
+          "authHeader": "Bearer private-channel-fixture",
+          "clientRequest": {
+            "method": "POST",
+            "headers": {}
+          }
+        }
+      ],
+      "expectedError": "成品只支持 GET 或 HEAD"
+    },
+    {
+      "name": "incomplete upstream task has no content",
+      "hook": "buildContentRequest",
+      "args": [
+        {
+          "artifactKey": "video",
+          "upstreamTaskId": "ultra720_fixture_001",
+          "data": {
+            "id": "ultra720_fixture_001",
+            "doubao-id": "cgt-private-fixture",
+            "model": "doubao-seedance-2-0-fast-260128",
+            "status": "processing",
+            "content": {
+              "video_url": "https://media.example.com/result.mp4"
+            },
+            "resolution": "720p",
+            "duration": 6,
+            "ratio": "9:16",
+            "usage": {
+              "completion_tokens": 90000,
+              "total_tokens": 93366
+            }
+          },
+          "apiKey": "private-channel-fixture",
+          "authHeader": "Bearer private-channel-fixture",
+          "clientRequest": {
+            "method": "GET",
+            "headers": {
+              "Range": "bytes=0-9",
+              "Authorization": "Bearer private-browser-fixture"
+            }
+          }
+        }
+      ],
+      "expectedError": "artifact_not_found"
+    },
+    {
+      "name": "invalid artifact URL blob:preview",
+      "hook": "buildContentRequest",
+      "args": [
+        {
+          "artifactKey": "video",
+          "upstreamTaskId": "ultra720_fixture_001",
+          "data": {
+            "id": "ultra720_fixture_001",
+            "doubao-id": "cgt-private-fixture",
+            "model": "doubao-seedance-2-0-fast-260128",
+            "status": "succeeded",
+            "content": {
+              "video_url": "blob:preview"
+            },
+            "resolution": "720p",
+            "duration": 6,
+            "ratio": "9:16",
+            "usage": {
+              "completion_tokens": 90000,
+              "total_tokens": 93366
+            }
+          },
+          "apiKey": "private-channel-fixture",
+          "authHeader": "Bearer private-channel-fixture",
+          "clientRequest": {
+            "method": "GET",
+            "headers": {
+              "Range": "bytes=0-9",
+              "Authorization": "Bearer private-browser-fixture"
+            }
+          }
+        }
+      ],
+      "expectedError": "artifact_not_found"
+    },
+    {
+      "name": "invalid artifact URL file:///secret",
+      "hook": "buildContentRequest",
+      "args": [
+        {
+          "artifactKey": "video",
+          "upstreamTaskId": "ultra720_fixture_001",
+          "data": {
+            "id": "ultra720_fixture_001",
+            "doubao-id": "cgt-private-fixture",
+            "model": "doubao-seedance-2-0-fast-260128",
+            "status": "succeeded",
+            "content": {
+              "video_url": "file:///secret"
+            },
+            "resolution": "720p",
+            "duration": 6,
+            "ratio": "9:16",
+            "usage": {
+              "completion_tokens": 90000,
+              "total_tokens": 93366
+            }
+          },
+          "apiKey": "private-channel-fixture",
+          "authHeader": "Bearer private-channel-fixture",
+          "clientRequest": {
+            "method": "GET",
+            "headers": {
+              "Range": "bytes=0-9",
+              "Authorization": "Bearer private-browser-fixture"
+            }
+          }
+        }
+      ],
+      "expectedError": "artifact_not_found"
+    },
+    {
+      "name": "invalid artifact URL https://cdn.example.com/a b",
+      "hook": "buildContentRequest",
+      "args": [
+        {
+          "artifactKey": "video",
+          "upstreamTaskId": "ultra720_fixture_001",
+          "data": {
+            "id": "ultra720_fixture_001",
+            "doubao-id": "cgt-private-fixture",
+            "model": "doubao-seedance-2-0-fast-260128",
+            "status": "succeeded",
+            "content": {
+              "video_url": "https://cdn.example.com/a b"
+            },
+            "resolution": "720p",
+            "duration": 6,
+            "ratio": "9:16",
+            "usage": {
+              "completion_tokens": 90000,
+              "total_tokens": 93366
+            }
+          },
+          "apiKey": "private-channel-fixture",
+          "authHeader": "Bearer private-channel-fixture",
+          "clientRequest": {
+            "method": "GET",
+            "headers": {
+              "Range": "bytes=0-9",
+              "Authorization": "Bearer private-browser-fixture"
+            }
+          }
+        }
+      ],
+      "expectedError": "artifact_not_found"
+    },
+    {
+      "name": "invalid artifact URL https://cdn.example.com\\result.mp4",
+      "hook": "buildContentRequest",
+      "args": [
+        {
+          "artifactKey": "video",
+          "upstreamTaskId": "ultra720_fixture_001",
+          "data": {
+            "id": "ultra720_fixture_001",
+            "doubao-id": "cgt-private-fixture",
+            "model": "doubao-seedance-2-0-fast-260128",
+            "status": "succeeded",
+            "content": {
+              "video_url": "https://cdn.example.com\\result.mp4"
+            },
+            "resolution": "720p",
+            "duration": 6,
+            "ratio": "9:16",
+            "usage": {
+              "completion_tokens": 90000,
+              "total_tokens": 93366
+            }
+          },
+          "apiKey": "private-channel-fixture",
+          "authHeader": "Bearer private-channel-fixture",
+          "clientRequest": {
+            "method": "GET",
+            "headers": {
+              "Range": "bytes=0-9",
+              "Authorization": "Bearer private-browser-fixture"
+            }
+          }
+        }
+      ],
+      "expectedError": "artifact_not_found"
+    },
+    {
+      "name": "render preserves raw success through host timeout",
+      "hook": "protocols",
+      "args": [
+        {},
+        {
+          "task_id": "public-task",
+          "status": "FAILURE",
+          "fail_reason": "host timeout",
+          "data": {
+            "status": "succeeded",
+            "content": {
+              "video_url": "https://media.example.com/result.mp4"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "generation_status": "succeeded",
+        "billing_status": "pending_usage",
+        "usage": null,
+        "video_url": "https://media.example.com/result.mp4",
+        "billing_message": "视频已生成，计费用量尚未完整确认，等待结算"
+      },
+      "path": [
+        "openai_video",
+        "render"
+      ]
+    }
+  ]
+}
